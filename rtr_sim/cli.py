@@ -11,6 +11,7 @@ from .config import SimConfig
 from .export import export_dataset
 from .generator import generate
 from .splits import make_seed_splits
+from .validation import cross_seed_report, full_audit, report_markdown as val_md
 from .validate import validate_dataset
 
 
@@ -24,6 +25,8 @@ def _cfg(a, seed=None) -> SimConfig:
         v = getattr(a, k, None)
         if v:
             base[{"sites": "n_sites", "devices": "n_devices", "duration": "duration_s"}[k]] = v
+    if getattr(a, "preset", None):
+        base["preset"] = a.preset
     base["seed"] = seed if seed is not None else (a.seed if a.seed is not None else base.get("seed", 2027))
     if "duration_s" in base and not (a.config and "scenarios" in json.loads(Path(a.config).read_text())):
         base.pop("scenarios", None)
@@ -41,7 +44,7 @@ def _run(cfg, out, validate) -> Path:
 def main(argv=None):
     p = argparse.ArgumentParser("rtr_sim")
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("generate", "suite"):
+    for name in ("generate", "suite", "audit"):
         s = sub.add_parser(name)
         s.add_argument("--out", default="data")
         s.add_argument("--config")
@@ -49,7 +52,10 @@ def main(argv=None):
         s.add_argument("--devices", type=int)
         s.add_argument("--duration", type=int)
         s.add_argument("--no-validate", action="store_true")
-        if name == "generate":
+        s.add_argument("--preset", choices=["standard", "stress"])
+        if name == "audit":
+            s.add_argument("--seeds", default="1,2,3")
+        elif name == "generate":
             s.add_argument("--seed", type=int)
         else:
             s.add_argument("--train-seeds", default="1,2,3")
@@ -61,6 +67,13 @@ def main(argv=None):
 
     if a.cmd == "generate":
         _run(_cfg(a), a.out, not a.no_validate)
+    elif a.cmd == "audit":
+        seeds = [int(x) for x in a.seeds.split(",")]
+        dss = {sd: generate(_cfg(a, sd)) for sd in seeds}
+        checks = full_audit(dss[seeds[0]], {k: v for k, v in dss.items() if k != seeds[0]})
+        out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
+        (out / "audit_report.md").write_text(val_md(checks, f"RTR-SIM audit (seeds {seeds})"))
+        print(val_md(checks, f"RTR-SIM audit (seeds {seeds})"))
     elif a.cmd == "suite":
         ints = lambda s: [int(x) for x in s.split(",") if x]
         sp = make_seed_splits(ints(a.train_seeds), ints(a.val_seeds), ints(a.test_seeds))

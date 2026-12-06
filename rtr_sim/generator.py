@@ -12,13 +12,15 @@ import pandas as pd
 from .config import SimConfig
 from .fleet import NS, Fleet
 from .network import GSM, LTE, build_legit_network
-from .scenarios import PRECEDENCE, build_events
-from .signal import SENTINEL, ShadowField, lte_quality, received_power
+from .propagation import SENTINEL, Propagation, lte_quality
+from .scenarios import EVIDENCE_KINDS, PRECEDENCE, build_events
 
-LTE_MIN, GSM_MIN, HYST = -118.0, -100.0, 5.0
-K_LTE, K_GSM = 6, 4
+LTE_MIN, GSM_MIN = -118.0, -100.0
+LTE_STAY, GSM_STAY = -121.0, -103.0
+PRIO_THRESH = -105.0
+K_NB = 6
 REASONS = {1: "modem_unsupported", 2: "transient_dropout", 3: "permission_denied", 4: "api_unavailable"}
-STREAMS = ["city", "devices", "events", "shadow", "noise", "missing", "poison", "ref"]
+STREAMS = ["city", "devices", "events", "shadow", "fading", "noise", "missing", "poison", "ref", "mobility"]
 
 
 @dataclass
@@ -30,9 +32,10 @@ class Dataset:
     cells_truth: pd.DataFrame       # GROUND TRUTH
     devices_truth: pd.DataFrame     # GROUND TRUTH
     reference_cells: pd.DataFrame   # OpenCellID-like public reference (incomplete, noisy)
+    relations: pd.DataFrame         # planned neighbour relations (operator configuration)
     config: SimConfig
 
-    TABLES = ("observations", "neighbours", "labels", "events", "cells_truth", "devices_truth", "reference_cells")
+    TABLES = ("observations", "neighbours", "labels", "events", "cells_truth", "devices_truth", "reference_cells", "relations")
 
     def content_hash(self) -> str:
         h = hashlib.sha256()
@@ -50,18 +53,21 @@ def _streams(seed: int) -> dict:
 def generate(cfg: SimConfig) -> Dataset:
     rs = _streams(cfg.seed)
     net = build_legit_network(cfg, rs["city"])
-    fleet = Fleet(cfg, rs["devices"])
+    fleet = Fleet(cfg, rs["devices"], rs["mobility"])
     events = build_events(cfg, net, fleet, rs["events"])
     net.finalize()
-    shadow = ShadowField(rs["shadow"], net.n)
-    rn, rm, rp = rs["noise"], rs["missing"], rs["poison"]
+    prop = Propagation(cfg, net, fleet.n, rs["shadow"], rs["fading"])
+    rn, rm, rp, rmob = rs["noise"], rs["missing"], rs["poison"], rs["mobility"]
+    mc, nc = cfg.mobility, cfg.network
 
     D, rows_ix = fleet.n, np.arange(fleet.n)
     lte, gsm = net.lte_cols, net.gsm_cols
     lte_local = -np.ones(net.n, int); lte_local[lte] = np.arange(len(lte))
-    gsm_local = -np.ones(net.n, int); gsm_local[gsm] = np.arange(len(gsm))
-    load_l, ch_l = net.load[lte].astype(float), net.channel[lte]
-    prev = -np.ones(D, int)
+    _, ch_idx = np.unique(net.channel[lte], return_inverse=True)
+    bias_l = net.prio[lte].astype(float)
+    is_lte = net.rat == LTE
+    prev, cand, cand_cnt = -np.ones(D, int), -np.ones(D, int), np.zeros(D, int)
+    conn = np.zeros(D, bool)
     cos_lat = np.cos(np.radians(cfg.origin_lat))
     obs_chunks: list[dict] = []
     nb_chunks: list[dict] = []
@@ -69,49 +75,72 @@ def generate(cfg: SimConfig) -> Dataset:
 
     for step in range(cfg.n_steps):
         t = float(step * cfg.interval_s)
-        rx = received_power(fleet.pos, net.positions(t), net, shadow, fleet.indoor_loss, fleet.bias, rn)
+        cell_xy, act = net.positions(t), net.active(t)
+        rx = prop.received(fleet.pos, cell_xy, fleet.loss_eff(), fleet.bias, fleet.speed)
         att_all, att_lte = np.zeros(D), np.zeros(D)
+        load_add = np.zeros(net.n)
         for ev in events:
             if ev.active(t):
                 a, l = ev.modifiers(t, fleet.pos, rn)
                 att_all += a; att_lte += l
-        rx -= att_all[:, None]
+                load_add = load_add + ev.load_add(t, cell_xy)
+        rx = rx - att_all[:, None]
         rx[:, lte] -= att_lte[:, None]
-        rx = np.where(net.active(t)[None, :], rx, SENTINEL)
+        rx = np.where(act[None, :], rx, SENTINEL)
+        load_t = np.clip(net.load.astype(float) + load_add, 0.05, 0.98)
         rx_l, rx_g = rx[:, lte], rx[:, gsm]
 
-        # ---- cell selection with hysteresis; LTE preferred, 2G fallback ----
-        hl, hg = np.zeros_like(rx_l), np.zeros_like(rx_g)
-        m = prev >= 0
-        ml = m & (net.rat[np.maximum(prev, 0)] == LTE)
-        mg = m & ~ml
-        hl[rows_ix[ml], lte_local[prev[ml]]] = HYST
-        hg[rows_ix[mg], gsm_local[prev[mg]]] = HYST
-        bl, bg = np.argmax(rx_l + hl, axis=1), np.argmax(rx_g + hg, axis=1)
-        best_l, best_g = rx_l[rows_ix, bl], rx_g[rows_ix, bg]
-        use_l = best_l >= LTE_MIN
-        use_g = ~use_l & (best_g >= GSM_MIN)
-        has = use_l | use_g
-        serv = np.where(use_l, lte[bl], np.where(use_g, gsm[bg], -1))
-        prev = serv.copy()
+        # ---- RRC state, cell (re)selection / handover: priority bias, hysteresis, time-to-trigger ----
+        u = rmob.random(D)
+        conn = np.where(conn, u > mc.p_conn_to_idle, u < mc.p_idle_to_conn)
+        hyst = np.where(conn, mc.conn_hyst_db, mc.idle_hyst_db)
+        pv = np.maximum(prev, 0)
+        rx_cur = np.where(prev >= 0, rx[rows_ix, pv], SENTINEL)
+        cur_l = (prev >= 0) & is_lte[pv]
+        cur_ok = (prev >= 0) & (rx_cur >= np.where(cur_l, LTE_STAY, GSM_STAY))
+        score = rx_l + np.where(rx_l >= PRIO_THRESH, bias_l[None, :], 0.0)
+        keep = cur_l & cur_ok
+        score[rows_ix[keep], lte_local[pv][keep]] += hyst[keep]
+        bl = np.argmax(score, axis=1)
+        best_l, bl_g = rx_l[rows_ix, bl], lte[bl]
+        bg = np.argmax(rx_g, axis=1)
+        best_g = rx_g[rows_ix, bg]
+        lte_ok, g_ok = best_l >= LTE_MIN, best_g >= GSM_MIN
+        cand_cnt = np.where(bl_g == cand, cand_cnt + 1, 1)
+        cand = bl_g
+        sw = lte_ok & (bl_g != prev) & (cand_cnt >= np.where(conn, mc.ttt_conn_steps, mc.ttt_idle_steps))
+        new = prev.copy()
+        new = np.where((cur_ok & cur_l & sw) | (cur_ok & ~cur_l & lte_ok), bl_g, new)
+        new = np.where(~cur_ok & lte_ok, bl_g, new)
+        new = np.where(~cur_ok & ~lte_ok & g_ok, gsm[bg], new)
+        new = np.where(~cur_ok & ~lte_ok & ~g_ok, -1, new)
+        cand_cnt = np.where(new != prev, 0, cand_cnt)
+        prev = serv = new
+        has = serv >= 0
         sv = np.maximum(serv, 0)
+        use_l, use_g = has & is_lte[sv], has & ~is_lte[sv]
 
-        rsrq, rssnr = lte_quality(rx_l, load_l, ch_l, bl)
-        rsrp = np.where(use_l, np.clip(np.round(best_l), -140, -44), np.nan)
+        rsrq, rssnr = lte_quality(rx_l, load_t[lte], ch_idx, np.maximum(lte_local[sv], 0))
+        rx_s = rx[rows_ix, sv]
+        rsrp = np.where(use_l, np.clip(np.round(rx_s), -140, -44), np.nan)
         rsrq = np.where(use_l, np.round(rsrq), np.nan)
         rssnr = np.where(use_l, np.round(rssnr), np.nan)
-        rssi = np.where(use_g, np.clip(np.round(best_g), -110, -48), np.nan)
+        rssi = np.where(use_g, np.clip(np.round(rx_s), -110, -48), np.nan)
 
-        cell_id, area, phys, chan = net.cell_id[sv].copy(), net.area[sv].copy(), net.phys_id[sv].copy(), net.channel[sv].copy()
+        true_cell = net.cell_id[sv].copy()
+        cell_id, area, phys, chan = true_cell.copy(), net.area[sv].copy(), net.phys_id[sv].copy(), net.channel[sv].copy()
 
-        # ---- neighbour lists ----
-        tl = rx_l.copy(); tl[rows_ix, bl] = SENTINEL
-        ol = np.argsort(-tl, axis=1)[:, :K_LTE]
-        vl = (np.take_along_axis(tl, ol, 1) >= -122) & use_l[:, None] & fleet.nb_ok[:, None]
-        tg = rx_g.copy(); tg[rows_ix, bg] = SENTINEL
-        og = np.argsort(-tg, axis=1)[:, :K_GSM]
-        vg = (np.take_along_axis(tg, og, 1) >= GSM_MIN) & use_g[:, None] & fleet.nb_ok[:, None]
-        nb_cols_l, nb_cols_g = lte[ol], gsm[og]
+        # ---- neighbour reports: planned relations + (probabilistically) detected unlisted cells ----
+        listed = (t >= net.listed_from)[None, :]
+        elig = net.rel[sv] & listed
+        unlisted = (~elig) & (rx >= PRIO_THRESH) & (rn.random((D, net.n)) < nc.unlisted_detect_p)
+        okc = (elig | unlisted) & (net.rat[None, :] == net.rat[sv][:, None])
+        okc[rows_ix, sv] = False
+        thr = np.where(is_lte[sv], -122.0, GSM_MIN)[:, None]
+        sc = np.where(okc & (rx >= thr), rx, SENTINEL)
+        top = np.argsort(-sc, axis=1)[:, :K_NB]
+        tvals = np.take_along_axis(sc, top, 1)
+        vnb = (tvals > SENTINEL + 1) & has[:, None] & fleet.nb_ok[:, None]
 
         # ---- reporter manipulation (Sybil framing + frozen/replayed measurements) ----
         tampered = np.zeros(D, bool)
@@ -120,8 +149,8 @@ def generate(cfg: SimConfig) -> Dataset:
             if ev.kind == "reporting_poisoning" and ev.active(t):
                 sm = ev.sybil & use_l
                 fr = net.rows[ev.frame_row]
-                new = sm & np.isnan(ev.frozen[:, 0])
-                ev.frozen[new] = np.c_[rsrp, rsrq, rssnr][new]
+                new_f = sm & np.isnan(ev.frozen[:, 0])
+                ev.frozen[new_f] = np.c_[rsrp, rsrq, rssnr][new_f]
                 rsrp[sm], rsrq[sm], rssnr[sm] = ev.frozen[sm, 0], ev.frozen[sm, 1], ev.frozen[sm, 2]
                 cell_id[sm], area[sm], chan[sm] = fr["cell_id"], fr["area"], fr["channel"]
                 phys[sm] = (fr["phys_id"] + rp.integers(1, 503, D)[sm]) % 504   # inconsistent PCI
@@ -129,15 +158,15 @@ def generate(cfg: SimConfig) -> Dataset:
                 tampered |= sm
 
         # ---- missingness / device behaviour ----
-        u = rm.random((D, 4))
-        rsrq_c = np.where(~use_l, 0, np.where(~fleet.rsrq_ok, 1, np.where(u[:, 0] < 0.01, 2, 0)))
-        rssnr_c = np.where(~use_l, 0, np.where(~fleet.rssnr_ok, 1, np.where(u[:, 1] < 0.01, 2, 0)))
-        loc_c = np.where(fleet.perm == "denied", 3, np.where(u[:, 2] < 0.02, 2, 0))
+        um = rm.random((D, 4))
+        rsrq_c = np.where(~use_l, 0, np.where(~fleet.rsrq_ok, 1, np.where(um[:, 0] < 0.01, 2, 0)))
+        rssnr_c = np.where(~use_l, 0, np.where(~fleet.rssnr_ok, 1, np.where(um[:, 1] < 0.01, 2, 0)))
+        loc_c = np.where(fleet.perm == "denied", 3, np.where(um[:, 2] < 0.02, 2, 0))
         nb_c = np.where(has & ~fleet.nb_ok, 4, 0)
         rsrq = np.where(rsrq_c > 0, np.nan, rsrq)
         rssnr = np.where(rssnr_c > 0, np.nan, rssnr)
         fresh = np.round(np.minimum(rm.exponential(2.0, D), 30.0), 1)
-        rep = has & (u[:, 3] >= cfg.report_dropout)
+        rep = has & (um[:, 3] >= cfg.report_dropout)
 
         claimed = fleet.pos + rn.normal(0, 1, (D, 2)) * fleet.loc_sigma[:, None]
         acc = np.round(fleet.loc_sigma * (0.8 + 0.8 * rn.random(D)), 0)
@@ -154,34 +183,30 @@ def generate(cfg: SimConfig) -> Dataset:
         # ---- ground-truth labelling (kept separate from features) ----
         ev_idx = -np.ones(D, int)
         s_rogue = net.is_rogue[sv] & has
-        nb_rogue = ((net.is_rogue[nb_cols_l] & vl).any(1)) | ((net.is_rogue[nb_cols_g] & vg).any(1))
+        nb_rogue = (net.is_rogue[top] & vnb).any(1)
         for ev in sorted(events, key=lambda e: PRECEDENCE[e.label_class]):
             mk = ev.affected(t, fleet.pos)
-            if ev.kind in ("cloned_parameters", "mobile_anomaly"):   # evidence-bearing observations only
-                seen = (net.ev_code[sv] == ev.idx) & has
-                seen |= ((net.ev_code[nb_cols_l] == ev.idx) & vl).any(1) | ((net.ev_code[nb_cols_g] == ev.idx) & vg).any(1)
-                mk = mk & seen
+            if ev.kind in EVIDENCE_KINDS:                                # evidence-bearing observations only
+                mk = mk & (((net.ev_code[sv] == ev.idx) & has) | ((net.ev_code[top] == ev.idx) & vnb).any(1))
             ev_idx[mk & rep] = ev.idx
 
         keys = np.where(rep, key0 + np.cumsum(rep) - 1, -1)
         key0 += int(rep.sum())
-        n_nb = vl.sum(1) + vg.sum(1)
         obs_chunks.append(dict(
             key=keys[rep], dev=rows_ix[rep], ts=ts[rep], rat=np.where(use_l, LTE, GSM)[rep], cell_id=cell_id[rep],
             area=area[rep], phys=phys[rep], chan=chan[rep], rsrp=rsrp[rep], rsrq=rsrq[rep], rssnr=rssnr[rep],
-            rssi=rssi[rep], lat=lat[rep], lon=lon[rep], acc=acc[rep], fresh=fresh[rep], n_nb=n_nb[rep],
+            rssi=rssi[rep], lat=lat[rep], lon=lon[rep], acc=acc[rep], fresh=fresh[rep], n_nb=vnb.sum(1)[rep],
             rsrq_c=rsrq_c[rep], rssnr_c=rssnr_c[rep], loc_c=loc_c[rep], nb_c=nb_c[rep], ev=ev_idx[rep],
-            s_rogue=s_rogue[rep], nb_rogue=nb_rogue[rep]))
-        for mask, cols, ordr, top, rat in ((vl, nb_cols_l, ol, tl, LTE), (vg, nb_cols_g, og, tg, GSM)):
-            mk = mask & rep[:, None]
-            dv, kk = np.nonzero(mk)
-            if len(dv):
-                cc = cols[dv, kk]
-                pw = np.clip(np.round(np.take_along_axis(top, ordr, 1)[dv, kk]), -140 if rat == LTE else -110,
-                             -44 if rat == LTE else -48)
-                nb_chunks.append(dict(key=keys[dv], rat=np.full(len(dv), rat),
-                                      pci=np.where(rat == LTE, net.phys_id[cc], -1), chan=net.channel[cc], pw=pw))
-        fleet.step(cfg.interval_s, rn)
+            s_rogue=s_rogue[rep], nb_rogue=nb_rogue[rep], tx=fleet.pos[rep, 0], ty=fleet.pos[rep, 1],
+            conn=conn[rep], true_cell=true_cell[rep]))
+        mk = vnb & rep[:, None]
+        dv, kk = np.nonzero(mk)
+        if len(dv):
+            cc, lt = top[dv, kk], is_lte[top[dv, kk]]
+            pw = np.where(lt, np.clip(np.round(tvals[dv, kk]), -140, -44), np.clip(np.round(tvals[dv, kk]), -110, -48))
+            nb_chunks.append(dict(key=keys[dv], rat=np.where(lt, LTE, GSM), pci=np.where(lt, net.phys_id[cc], -1),
+                                  chan=net.channel[cc], pw=pw))
+        fleet.step(cfg.interval_s, rmob)
 
     return _assemble(cfg, net, fleet, events, obs_chunks, nb_chunks, rs["ref"])
 
@@ -232,7 +257,9 @@ def _assemble(cfg, net, fleet, events, obs_chunks, nb_chunks, rng_ref) -> Datase
     ev_ids = np.array([e.event_id for e in events] + [None], dtype=object)
     cls = np.array([e.label_class for e in events] + ["normal"], dtype=object)
     labels = pd.DataFrame({"observation_id": obs_id, "event_id": ev_ids[O["ev"]], "label_class": cls[O["ev"]],
-                           "serving_is_rogue": O["s_rogue"], "rogue_in_neighbours": O["nb_rogue"]})
+                           "serving_is_rogue": O["s_rogue"], "rogue_in_neighbours": O["nb_rogue"],
+                           "true_x_m": O["tx"].round(1), "true_y_m": O["ty"].round(1), "rrc_connected": O["conn"],
+                           "true_cell_id": O["true_cell"].astype("int64")})
     n_lab = labels.groupby("event_id").size()
     ev_df = pd.DataFrame([dict(
         event_id=e.event_id, scenario=e.kind, label_class=e.label_class, start_ts=to_ts([e.start_s])[0],
@@ -246,13 +273,15 @@ def _assemble(cfg, net, fleet, events, obs_chunks, nb_chunks, rng_ref) -> Datase
         "y_m": net.y.astype(float), "area_code": net.area.astype("int64"), "phys_id": net.phys_id.astype("int64"),
         "channel": net.channel.astype("int64"), "t_on_s": net.t_on.astype(float),
         "t_off_s": np.where(np.isinf(net.t_off.astype(float)), -1.0, net.t_off.astype(float)),
+        "freq_mhz": net.freq.astype(float), "bw_mhz": net.bw.astype(float), "eirp_dbm": net.eirp.astype(float).round(2),
+        "site_type": net.site_type, "listed_from_s": np.where(np.isinf(net.listed_from.astype(float)), -1.0, net.listed_from.astype(float)),
         "mobile": net.mob.astype(bool), "is_rogue": net.is_rogue.astype(bool),
         "event_id": [ev_ids[c] if c >= 0 else None for c in net.ev_code], "role": net.role})
     devs = pd.DataFrame({"device_id": fleet.ids, "mobility": np.array(["stationary", "pedestrian", "vehicle"])[fleet.mclass],
                          "device_class": fleet.dclass, "is_sybil": fleet.is_sybil,
                          "indoor_loss_db": fleet.indoor_loss.round(2), "rsrp_bias_db": fleet.bias.round(2)})
     # public-reference-like table: cells present at t=0, ~10% missing, ~60 m position error, no PCI
-    base = [i for i, r in enumerate(net.rows) if r["t_on"] == 0.0 and not r["is_rogue"]]
+    base = [i for i, r in enumerate(net.rows) if r["t_on"] == 0.0 and not r["is_rogue"] and r["role"] == "legit"]
     keep = [i for i in base if rng_ref.random() > 0.10]
     err = rng_ref.normal(0, 60, (len(keep), 2))
     ref = pd.DataFrame({
@@ -261,8 +290,12 @@ def _assemble(cfg, net, fleet, events, obs_chunks, nb_chunks, rng_ref) -> Datase
         "latitude": cfg.origin_lat + (net.y[keep] + err[:, 1]) / 111_320.0,
         "longitude": cfg.origin_lon + (net.x[keep] + err[:, 0]) / (111_320.0 * np.cos(np.radians(cfg.origin_lat))),
         "samples": rng_ref.integers(3, 400, len(keep))})
+    ri, rj = np.nonzero(net.rel)
+    relations = pd.DataFrame({"from_cell_id": net.cell_id[ri].astype("int64"), "to_cell_id": net.cell_id[rj].astype("int64"),
+                              "from_row": ri.astype("int64"), "to_row": rj.astype("int64"),
+                              "to_listed_from_s": net.listed_from[rj].astype(float)})
     obs = obs.sort_values(["timestamp", "device_id"], kind="stable")
     order = obs.index
     obs = obs.reset_index(drop=True)
     labels = labels.loc[order].reset_index(drop=True)
-    return Dataset(obs, nb, labels, ev_df, cells, devs, ref, cfg)
+    return Dataset(obs, nb, labels, ev_df, cells, devs, ref, relations, cfg)
