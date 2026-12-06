@@ -3,3 +3,15 @@ __pycache__/
 *.pyc
 .pytest_cache/
 data/
+
+# Generated simulation outputs
+data-recovered/
+
+# Local safety backups
+*.backup-*
+
+# Generated experiment runs
+experiments/
+
+# Generated benchmark results
+benchmarks/results/

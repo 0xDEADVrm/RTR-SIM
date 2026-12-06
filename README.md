@@ -17,10 +17,10 @@ separate folder** so RTR-AI never sees labels and RTR-EVAL can score it.
 
 ## Run in VS Code
 ```bash
-python -m venv .venv && source .venv/bin/activate.fish     # Windows: .venv\Scripts\activate
+python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
-pytest -q                                             # ~25 s, 53 tests
-python -m rtr_sim generate --out data                 # 75 sites, 300 devices, 2 h (~2 min)
+pytest -q                                             # Latest: 81 tests passed
+python -m rtr_sim generate --config configs/default.json --out data  # 75 sites, 300 devices, 2 h
 python -m rtr_sim generate --out data --seed 7 --devices 100 --duration 1800 --preset stress
 python -m rtr_sim suite --out data --train-seeds 1,2,3 --val-seeds 4 --test-seeds 5,6
 python -m rtr_sim audit --out audit --seeds 1,2,3 --sites 40 --devices 120 --duration 3600   # cross-seed validation
@@ -56,3 +56,92 @@ labelled only when the device actually saw the cell (serving or neighbour list),
 RSRP median ≈ -79 dBm is optimistic for dense urban; GSM share is ~0.3% (mostly the downgrade scenario); one operator;
 no indoor/outdoor map, no 5G NR, no real terrain; UMa path loss uses the LOS/NLOS expectation, not per-link states;
 connected-mode handover is approximated with a smaller hysteresis and 1-step time-to-trigger.
+
+## Experiment Management
+
+Run named, reproducible experiments with configuration tracking, dataset hashes,
+and validation reports.
+
+### Run an experiment
+
+```bash
+python -m rtr_sim experiment --id baseline-001
+
+python -m rtr_sim experiment \
+    --id baseline-seed-42 \
+    --seed 42
+
+python -m rtr_sim experiment \
+    --id urban-stress-001 \
+    --seed 101 \
+    --sites 40 \
+    --devices 120 \
+    --duration 3600 \
+    --preset stress
+
+python -m rtr_sim experiment \
+    --id custom-network-001 \
+    --config configs/default.json
+```
+
+### Options
+
+| Option | Description |
+|---|---|
+| `--id` | Required experiment identifier |
+| `--out` | Output directory (default: `experiments`) |
+| `--config` | JSON simulation configuration |
+| `--seed` | Random seed |
+| `--sites` | Number of network sites |
+| `--devices` | Number of simulated devices |
+| `--duration` | Simulation duration in seconds |
+| `--preset` | `standard` or `stress` |
+| `--no-validate` | Disable schema validation |
+
+### Output structure
+
+```text
+experiments/
+└── baseline-001/
+    ├── experiment.json
+    └── run_seed2027/
+        ├── observations.parquet
+        ├── neighbour_observations.parquet
+        ├── manifest.json
+        ├── validation_report.md
+        ├── validation_report.json
+        ├── quality_report.*
+        ├── ground_truth/
+        └── reference/
+```
+
+### Experiment metadata
+
+`experiment.json` records:
+
+- Experiment identifier and execution status.
+- UTC creation and completion timestamps.
+- Simulation seed and configuration hash.
+- Generated dataset hash.
+- Schema validation information.
+- Relative paths to the run, manifest, and validation report.
+
+### Reproducibility and safety
+
+- Experiment identifiers must be unique and valid.
+- Existing experiment directories are never overwritten.
+- Configuration and dataset hashes support experiment tracking.
+- Ground-truth labels remain separate from model input observations.
+- Existing `generate`, `suite`, `audit`, and `validate` commands remain available.
+
+
+## Validation caveats
+
+The current seed-2027 audit reports 21 passes, 4 warnings, and 0 failures.
+
+- The validation and test splits do not contain the `anomalous_benign` class.
+- Random row splitting produces approximately 97% same-device neighbour leakage within 30 seconds. Use temporal splits and the configured embargo for evaluation.
+- Reporter-integrity time separability is 0.917, above the 0.85 threshold. Exclude timestamp and time-of-run features from model inputs.
+
+These warnings are evaluation limitations, not schema-validation failures.
+See the generated `validation_report.md` for the complete audit.
