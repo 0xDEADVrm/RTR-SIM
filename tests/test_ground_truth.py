@@ -31,15 +31,16 @@ def test_label_classes_present(ds):
 
 def test_benign_changes_represented(ds):
     benign = set(ds.events[ds.events.label_class == "anomalous_benign"].scenario)
-    assert benign == {"coverage_disturbance", "maintenance"}
+    assert benign == {"coverage_disturbance", "congestion_surge", "maintenance", "cell_outage", "new_site"}
     rep = ds.cells_truth[ds.cells_truth.role == "legit_replacement"]
     assert len(rep) > 0 and not rep.is_rogue.any()
 
 
 def test_rogue_cells_only_in_truth(ds):
     rogue = ds.cells_truth[ds.cells_truth.is_rogue]
-    assert len(rogue) == 3
-    assert not set(ds.reference_cells.cell_id) & set(rogue.cell_id)
+    assert len(rogue) == 4          # cloned, evasive, mobile, 2G
+    non_evasive = rogue[rogue.role != "rogue_evasive"]
+    assert not set(ds.reference_cells.cell_id) & set(non_evasive.cell_id)
     assert "is_rogue" not in ds.reference_cells.columns
 
 
