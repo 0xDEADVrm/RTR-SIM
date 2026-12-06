@@ -1,0 +1,8 @@
+{
+  "seed": 2027,
+  "n_sites": 75,
+  "n_devices": 300,
+  "duration_s": 7200,
+  "interval_s": 10,
+  "city_radius_m": 1500
+}
