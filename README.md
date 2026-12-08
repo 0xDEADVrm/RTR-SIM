@@ -145,3 +145,18 @@ The current seed-2027 audit reports 21 passes, 4 warnings, and 0 failures.
 
 These warnings are evaluation limitations, not schema-validation failures.
 See the generated `validation_report.md` for the complete audit.
+
+## RTR-LIVE: real measurements (new)
+Real Android phones (Termux collector) and authorised operator files feed a signed, validated ingestion service with a
+live map. It shares the `measurement_v1` contract with RTR-SIM and keeps labels, identity and absolute time out of model
+features. Setup, security model, measured capacity and limitations: [docs/rtr_live.md](docs/rtr_live.md).
+```fish
+.venv/bin/python -m pip install -r requirements.txt -r requirements-live.txt
+.venv/bin/python -m rtr_live --help
+```
+
+## RTR-AI: real-time detection (new)
+Every stored real report is scored as it arrives (rule detectors with plain-language reasons, an Isolation Forest that
+learns your own network's normal behaviour, reporter-integrity checks) and grouped into alerts with evidence on the live
+map. Alerts are risk evidence for an analyst, not proof. Measured on held-out simulator seeds only:
+[docs/rtr_ai.md](docs/rtr_ai.md).

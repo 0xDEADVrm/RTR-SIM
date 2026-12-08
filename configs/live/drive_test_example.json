@@ -1,0 +1,14 @@
+{
+  "name": "drive_test_example",
+  "delimiter": ",",
+  "timestamp_column": "time",
+  "timestamp_format": "%Y-%m-%d %H:%M:%S",
+  "timestamp_timezone_utc": true,
+  "device_id_column": "probe",
+  "columns": {
+    "technology": "rat", "mcc": "mcc", "mnc": "mnc", "cell_id": "eci", "pci": "pci", "tac": "tac",
+    "earfcn": "earfcn", "rsrp_dbm": "rsrp", "rsrq_db": "rsrq", "rssnr_db": "sinr",
+    "latitude": "lat", "longitude": "lon", "accuracy_m": "gps_acc"
+  },
+  "constants": {}
+}

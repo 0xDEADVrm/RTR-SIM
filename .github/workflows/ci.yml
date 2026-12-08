@@ -1,0 +1,38 @@
+# RTR CI matrix (roadmap C6): SIM-only, LIVE-only, contracts/leakage gates, SIM->LIVE transfer.
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+        suite:
+          - name: sim
+            paths: "tests --ignore=tests/live --ignore=tests/ai"
+          - name: ai
+            paths: "tests/ai tests/live/test_ai_live.py"
+          - name: live
+            paths: "tests/live"
+          - name: contracts-and-leakage
+            paths: "tests/live/test_contracts.py tests/live/test_separation.py tests/test_ground_truth.py"
+          - name: sim-to-live
+            paths: "tests/live/test_sim_export_eval.py"
+    name: ${{ matrix.suite.name }} (py${{ matrix.python }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -r requirements.txt -r requirements-live.txt
+      - name: contract schema is regenerated and committed
+        run: |
+          python -c "from rtr_contracts.schema import write_schema; write_schema()"
+          git diff --exit-code rtr_contracts/measurement_v1.json
+      - run: python -m pytest -q ${{ matrix.suite.paths }}

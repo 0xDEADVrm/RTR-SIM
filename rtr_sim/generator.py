@@ -20,7 +20,7 @@ LTE_STAY, GSM_STAY = -121.0, -103.0
 PRIO_THRESH = -105.0
 K_NB = 6
 REASONS = {1: "modem_unsupported", 2: "transient_dropout", 3: "permission_denied", 4: "api_unavailable"}
-STREAMS = ["city", "devices", "events", "shadow", "fading", "noise", "missing", "poison", "ref", "mobility"]
+STREAMS = ["city", "devices", "events", "shadow", "fading", "noise", "missing", "poison", "ref", "mobility", "schedule"]
 
 
 @dataclass
@@ -69,6 +69,8 @@ def generate(cfg: SimConfig) -> Dataset:
     prev, cand, cand_cnt = -np.ones(D, int), -np.ones(D, int), np.zeros(D, int)
     conn = np.zeros(D, bool)
     cos_lat = np.cos(np.radians(cfg.origin_lat))
+    stealth = cfg.sybil_stealth_level
+    sybil_clock: dict = {}
     obs_chunks: list[dict] = []
     nb_chunks: list[dict] = []
     key0 = 0
@@ -149,12 +151,21 @@ def generate(cfg: SimConfig) -> Dataset:
             if ev.kind == "reporting_poisoning" and ev.active(t):
                 sm = ev.sybil & use_l
                 fr = net.rows[ev.frame_row]
-                new_f = sm & np.isnan(ev.frozen[:, 0])
-                ev.frozen[new_f] = np.c_[rsrp, rsrq, rssnr][new_f]
-                rsrp[sm], rsrq[sm], rssnr[sm] = ev.frozen[sm, 0], ev.frozen[sm, 1], ev.frozen[sm, 2]
+                if stealth == 0:                                              # legacy: frozen/replayed measurements
+                    new_f = sm & np.isnan(ev.frozen[:, 0])
+                    ev.frozen[new_f] = np.c_[rsrp, rsrq, rssnr][new_f]
+                    rsrp[sm], rsrq[sm], rssnr[sm] = ev.frozen[sm, 0], ev.frozen[sm, 1], ev.frozen[sm, 2]
                 cell_id[sm], area[sm], chan[sm] = fr["cell_id"], fr["area"], fr["channel"]
                 phys[sm] = (fr["phys_id"] + rp.integers(1, 503, D)[sm]) % 504   # inconsistent PCI
-                loc_override = (sm, np.array([fr["x"], fr["y"]]) + rp.normal(0, 150, (D, 2)))
+                if stealth == 0:
+                    loc_override = (sm, np.array([fr["x"], fr["y"]]) + rp.normal(0, 150, (D, 2)))
+                else:       # claimed position follows each device's own accuracy model; measurements stay genuine
+                    loc_override = (sm, np.array([fr["x"], fr["y"]]) + rp.normal(0, 1, (D, 2)) * fleet.loc_sigma[:, None])
+                    st = sybil_clock.get(ev.idx)
+                    if st is None:
+                        st = sybil_clock[ev.idx] = {"phase": float(rp.uniform(0, cfg.interval_s)),
+                                                    "dev_off": rp.normal(0, 1.5, D) if stealth == 2 else np.zeros(D)}
+                    sybil_clock["_step"] = (st["phase"] + float(rp.normal(0, 0.15)), st["dev_off"])
                 tampered |= sm
 
         # ---- missingness / device behaviour ----
@@ -172,13 +183,20 @@ def generate(cfg: SimConfig) -> Dataset:
         acc = np.round(fleet.loc_sigma * (0.8 + 0.8 * rn.random(D)), 0)
         if loc_override is not None:
             sm, lo = loc_override
-            claimed[sm], acc[sm], loc_c[sm] = lo[sm], 200.0, 0
+            if stealth == 0:
+                claimed[sm], acc[sm], loc_c[sm] = lo[sm], 200.0, 0
+            else:
+                claimed[sm] = lo[sm]                                         # keeps device accuracy/permission semantics
         lat = cfg.origin_lat + claimed[:, 1] / 111_320.0
         lon = cfg.origin_lon + claimed[:, 0] / (111_320.0 * cos_lat)
         lat, lon, acc = (np.where(loc_c > 0, np.nan, a) for a in (lat, lon, acc))
 
         ts = t + fleet.phase + np.clip(rn.normal(0, 0.4, D), -1, 1)
-        ts = np.where(tampered, t, ts)                                   # Sybils share an exact clock
+        if stealth == 0:
+            ts = np.where(tampered, t, ts)                               # Sybils share an exact clock (legacy)
+        elif tampered.any():                                             # shared phase + small offsets, own jitter
+            shared_phase, dev_off = sybil_clock["_step"]
+            ts = np.where(tampered, ts - fleet.phase + shared_phase + dev_off, ts)
 
         # ---- ground-truth labelling (kept separate from features) ----
         ev_idx = -np.ones(D, int)
@@ -187,7 +205,10 @@ def generate(cfg: SimConfig) -> Dataset:
         for ev in sorted(events, key=lambda e: PRECEDENCE[e.label_class]):
             mk = ev.affected(t, fleet.pos)
             if ev.kind in EVIDENCE_KINDS:                                # evidence-bearing observations only
-                mk = mk & (((net.ev_code[sv] == ev.idx) & has) | ((net.ev_code[top] == ev.idx) & vnb).any(1))
+                seen = ((net.ev_code[sv] == ev.idx) & has) | ((net.ev_code[top] == ev.idx) & vnb).any(1)
+                mk = (seen if ev.label_active(t) else np.zeros(D, bool)) if cfg.label_policy == "evidence_strict" else (mk & seen)
+            if cfg.label_policy == "evidence_strict" and ev.rogue_cells and ev.label_active(t):
+                mk = mk | ((net.ev_code[sv] == ev.idx) & has & net.is_rogue[sv])   # camped on this event's rogue cell
             ev_idx[mk & rep] = ev.idx
 
         keys = np.where(rep, key0 + np.cumsum(rep) - 1, -1)

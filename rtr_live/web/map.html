@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RTR-LIVE Map</title>
+<link rel="stylesheet" href="/static/vendor/maplibre-gl-4.7.1/maplibre-gl.css">
+<script src="/static/vendor/maplibre-gl-4.7.1/maplibre-gl.js"></script>
+<style>
+  :root {
+    --bg: #0f1419; --panel: #161c23; --line: #26303b; --text: #d9e1e8; --muted: #8a97a5;
+    --ok: #3fb68b; --warn: #e0a43a; --bad: #e5534b; --accent: #5aa9e6;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
+    font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  #app { display: grid; grid-template-columns: 340px 1fr; height: 100%; }
+  aside { background: var(--panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  header { padding: 14px 16px 10px; border-bottom: 1px solid var(--line); }
+  h1 { margin: 0 0 2px; font-size: 15px; letter-spacing: .02em; }
+  .sub { color: var(--muted); font-size: 12px; }
+  .controls { padding: 12px 16px; display: grid; gap: 8px; border-bottom: 1px solid var(--line); }
+  .row { display: flex; gap: 8px; align-items: center; }
+  input, select, button { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+    padding: 6px 8px; font: inherit; }
+  input { flex: 1; min-width: 0; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #06121c; font-weight: 600; }
+  .stats { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--line); border-bottom: 1px solid var(--line); }
+  .stat { background: var(--panel); padding: 10px 8px; min-width: 0; }
+  .stat b { display: block; font-size: 18px; font-variant-numeric: tabular-nums; }
+  .stat span { color: var(--muted); font-size: 10px; text-transform: uppercase; letter-spacing: .04em; }
+  .status { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+  .dot.live { background: var(--ok); } .dot.err { background: var(--bad); }
+  #feed { overflow-y: auto; flex: 1; min-height: 0; }
+  #alerts { max-height: 38%; overflow-y: auto; border-bottom: 1px solid var(--line); }
+  .sect { padding: 8px 16px 4px; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .06em; }
+  .alert { padding: 8px 16px; border-bottom: 1px solid var(--line); cursor: pointer; display: grid; gap: 3px; }
+  .alert:hover { background: #1b232c; }
+  .alert .hd { display: flex; justify-content: space-between; gap: 8px; }
+  .alert .why { color: var(--muted); font-size: 11px; }
+  .tag.high { color: var(--bad); } .tag.elevated { color: var(--warn); } .tag.rep { color: #b48ead; }
+  .risk { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .empty { padding: 8px 16px 12px; color: var(--muted); font-size: 12px; }
+  .item { padding: 8px 16px; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 1fr auto; gap: 2px 8px; }
+  .item .cell { font-variant-numeric: tabular-nums; }
+  .item .meta { color: var(--muted); font-size: 11px; grid-column: 1 / -1; }
+  .tag { font-size: 10px; padding: 1px 6px; border-radius: 10px; border: 1px solid currentColor; white-space: nowrap; align-self: start; }
+  .tag.unknown { color: var(--warn); } .tag.quar { color: var(--bad); } .tag.known { color: var(--ok); }
+  #map { height: 100%; }
+  .legend { position: absolute; right: 12px; bottom: 28px; background: rgba(22,28,35,.92); border: 1px solid var(--line);
+    border-radius: 8px; padding: 10px 12px; font-size: 12px; display: grid; gap: 4px; }
+  .sw { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+  .note { padding: 10px 16px; color: var(--muted); font-size: 11px; border-top: 1px solid var(--line); }
+  .maplibregl-popup-content { background: var(--panel); color: var(--text); border: 1px solid var(--line); font-size: 12px; }
+  .maplibregl-popup-tip { display: none; }
+  @media (max-width: 760px) { #app { grid-template-columns: 1fr; grid-template-rows: 45% 55%; } aside { order: 2; } }
+</style>
+</head>
+<body>
+<div id="app">
+  <aside>
+    <header>
+      <h1>RTR-LIVE</h1>
+      <div class="sub">Live device-reported cellular observations</div>
+    </header>
+    <div class="controls">
+      <div class="row"><input id="key" type="password" placeholder="Read API key (rtrk_...)" autocomplete="off"></div>
+      <div class="row">
+        <select id="src">
+          <option value="android_ue,operator_file">Real data</option>
+          <option value="simulator">Simulator replay</option>
+        </select>
+        <button class="primary" id="connect">Connect</button>
+      </div>
+      <div class="status"><span class="dot" id="dot"></span><span id="statusText">Not connected</span></div>
+    </div>
+    <div class="stats">
+      <div class="stat"><b id="sObs">0</b><span>Reports</span></div>
+      <div class="stat"><b id="sUnknown">0</b><span>Unknown cell</span></div>
+      <div class="stat"><b id="sQuar">0</b><span>Quarantined</span></div>
+      <div class="stat"><b id="sAlerts">0</b><span>Open alerts</span></div>
+    </div>
+    <div class="sect">AI alerts</div>
+    <div id="alerts"><div class="empty">No open alerts.</div></div>
+    <div class="sect">Live reports</div>
+    <div id="feed"></div>
+    <div class="note">AI alerts are risk evidence scored by RTR-AI from phone reports. Each lists benign explanations to rule out; none is proof of a malicious base station. Unknown cell = not in the reference data (OpenCellID / operator). That is a lead to investigate, not proof of a rogue station. Cell markers are where devices were while served, not tower positions.</div>
+  </aside>
+  <div style="position:relative">
+    <div id="map"></div>
+    <div class="legend">
+      <div><span class="sw" style="background:#3fb68b"></span>Strong (&ge; -85 dBm)</div>
+      <div><span class="sw" style="background:#e0a43a"></span>Medium (-85 to -105)</div>
+      <div><span class="sw" style="background:#e5534b"></span>Weak (&lt; -105)</div>
+      <div><span class="sw" style="background:transparent;border:2px solid #e5534b"></span>Quarantined report</div>
+      <div><span class="sw" style="background:#5aa9e6;box-shadow:0 0 0 2px #fff"></span>Observed cell, in reference</div>
+      <div><span class="sw" style="background:#e0a43a;box-shadow:0 0 0 2px #fff"></span>Observed cell, not in reference</div>
+      <div><span class="sw" style="background:#8a97a5;box-shadow:0 0 0 2px #e5534b"></span>Report with AI risk &ge; 0.5</div>
+      <div><span class="sw" style="background:#e5534b;width:14px;height:14px"></span>AI alert (high) / <span style="color:#e0a43a">elevated</span></div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  "use strict";
+  var MAX_POINTS = 5000;
+  var store = { get: function (k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+                set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) { /* storage unavailable */ } } };
+  var $ = function (id) { return document.getElementById(id); };
+  $("key").value = store.get("rtr_live_read_key") || "";
+
+  var hasMap = typeof maplibregl !== "undefined";
+  var map = hasMap ? new maplibregl.Map({
+    container: "map",
+    style: { version: 8,
+      sources: { osm: { type: "raster", tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"], tileSize: 256,
+                        attribution: "&copy; OpenStreetMap contributors" } },
+      layers: [{ id: "osm", type: "raster", source: "osm", paint: { "raster-saturation": -0.6, "raster-brightness-max": 0.75 } }] },
+    center: [78.9, 20.6], zoom: 4
+  }) : null;
+  if (!hasMap) {
+    document.getElementById("map").innerHTML = '<div style="padding:24px;color:#8a97a5">Map library failed to load. ' +
+      'The live feed and counters still work.</div>';
+    map = { on: function () {}, getSource: function () { return null; }, jumpTo: function () {} };
+  } else {
+    map.addControl(new maplibregl.NavigationControl(), "top-right");
+  }
+
+  var points = { type: "FeatureCollection", features: [] };
+  var stats = { obs: 0, unknown: 0, quar: 0 };
+  var byKey = {}, alertData = { type: "FeatureCollection", features: [] }, curKey = "", curSrc = "", alertTimer = null;
+  var fitted = false, es = null, cellTimer = null;
+
+  function level(o) {
+    var v = o.rsrp_dbm != null ? o.rsrp_dbm : (o.ss_rsrp_dbm != null ? o.ss_rsrp_dbm : (o.rssi_dbm != null ? o.rssi_dbm + 20 : null));
+    return v;
+  }
+  function feature(o) {
+    return { type: "Feature", geometry: { type: "Point", coordinates: [o.longitude, o.latitude] },
+             properties: { lvl: level(o), q: o.quarantined ? 1 : 0, risk: o.ai_risk || 0, txt: describe(o) } };
+  }
+  function describe(o) {
+    var sig = o.rsrp_dbm != null ? "RSRP " + o.rsrp_dbm : o.ss_rsrp_dbm != null ? "SS-RSRP " + o.ss_rsrp_dbm : o.rssi_dbm != null ? "RSSI " + o.rssi_dbm : "no signal value";
+    return o.technology + " " + o.mcc + "-" + o.mnc + " cell " + o.cell_id + (o.pci != null ? " PCI " + o.pci : "") + " | " + sig + " dBm";
+  }
+  map.on("load", function () {
+    map.addSource("obs", { type: "geojson", data: points });
+    map.addLayer({ id: "obs", type: "circle", source: "obs", paint: {
+      "circle-radius": ["interpolate", ["linear"], ["zoom"], 4, 2, 14, 6],
+      "circle-color": ["case", ["==", ["get", "lvl"], null], "#8a97a5",
+        ["step", ["get", "lvl"], "#e5534b", -105, "#e0a43a", -85, "#3fb68b"]],
+      "circle-stroke-width": ["case", [">=", ["get", "risk"], 0.5], 3, ["==", ["get", "q"], 1], 2, 0],
+      "circle-stroke-color": ["case", [">=", ["get", "risk"], 0.5], "#ff3b30", "#e5534b"], "circle-opacity": 0.85 } });
+    map.addSource("cells", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    map.addLayer({ id: "cells", type: "circle", source: "cells", paint: {
+      "circle-radius": ["interpolate", ["linear"], ["get", "n"], 1, 5, 200, 12],
+      "circle-color": ["case", ["==", ["get", "ref_known"], 1], "#5aa9e6", "#e0a43a"],
+      "circle-stroke-width": 2, "circle-stroke-color": "#ffffff", "circle-opacity": 0.95 } });
+    map.addSource("alerts", { type: "geojson", data: alertData });
+    map.addLayer({ id: "alerts", type: "circle", source: "alerts", paint: {
+      "circle-radius": ["case", ["==", ["get", "level"], "high"], 16, 12],
+      "circle-color": ["case", ["==", ["get", "level"], "high"], "#e5534b", "#e0a43a"], "circle-opacity": 0.35,
+      "circle-stroke-width": 2, "circle-stroke-color": ["case", ["==", ["get", "level"], "high"], "#e5534b", "#e0a43a"] } });
+    map.on("click", "alerts", function (e) { showAlert(JSON.parse(e.features[0].properties.json), e.lngLat); });
+    map.on("click", "obs", function (e) { popup(e.lngLat, e.features[0].properties.txt); });
+    map.on("click", "cells", function (e) {
+      var p = e.features[0].properties;
+      popup(e.lngLat, p.technology + " " + p.mcc + "-" + p.mnc + " cell " + p.cell_id + "<br>" + p.n + " reports from " + p.devices +
+        " device(s)<br>Reference: " + (p.ref_known == 1 ? "known (confidence " + p.ref_conf + ")" : "NOT in reference data") +
+        (p.quarantined > 0 ? "<br>Quarantined reports: " + p.quarantined : "") + "<br><i>Marker = mean device position, not tower position</i>");
+    });
+  });
+  function popup(ll, html) { if (!hasMap) return; new maplibregl.Popup({ closeButton: false, maxWidth: "320px" }).setLngLat(ll).setHTML(html).addTo(map); }
+
+  function setStatus(cls, text) { $("dot").className = "dot " + cls; $("statusText").textContent = text; }
+  function render() { $("sObs").textContent = stats.obs; $("sUnknown").textContent = stats.unknown; $("sQuar").textContent = stats.quar;
+    var s = map.getSource("obs"); if (s) s.setData(points); }
+  function esc(t) { var d = document.createElement("div"); d.textContent = t == null ? "" : String(t); return d.innerHTML; }
+  function alertHtml(a) {
+    var h = "<b>" + esc(a.level.toUpperCase()) + " " + (a.kind === "reporter_integrity" ? "reporter-integrity" : "infrastructure") +
+      " alert</b> (peak " + Number(a.peak_score).toFixed(2) + ")<br>" + esc(a.technology + " " + a.mcc + "-" + a.mnc + " cell " + a.cell_id) +
+      "<br>" + a.n_reports + " reports, " + a.n_devices + " device(s), " + a.n_devices_elevated + " elevated";
+    if (a.reasons && a.reasons.length) h += "<br><b>Evidence</b><ul style='margin:2px 0 2px 16px;padding:0'>" +
+      a.reasons.slice(0, 3).map(function (r) { return "<li>" + esc(r) + "</li>"; }).join("") + "</ul>";
+    if (a.alternative_explanations && a.alternative_explanations.length) h += "<b>Rule out</b><ul style='margin:2px 0 2px 16px;padding:0'>" +
+      a.alternative_explanations.map(function (r) { return "<li>" + esc(r) + "</li>"; }).join("") + "</ul>";
+    if (a.analyst_verdict) h += "Analyst verdict: " + esc(a.analyst_verdict) + "<br>";
+    return h + "<i>Risk evidence, not proof of a malicious base station.</i>";
+  }
+  function showAlert(a, ll) {
+    if (a.lat != null && hasMap) { map.flyTo({ center: [a.lon, a.lat], zoom: Math.max(map.getZoom(), 15) }); }
+    if (a.lat != null) popup(ll || [a.lon, a.lat], alertHtml(a));
+  }
+  function renderAlerts(list) {
+    var box = $("alerts"); box.innerHTML = "";
+    $("sAlerts").textContent = list.length;
+    alertData.features = list.filter(function (a) { return a.lat != null; }).map(function (a) {
+      return { type: "Feature", geometry: { type: "Point", coordinates: [a.lon, a.lat] },
+               properties: { level: a.level, json: JSON.stringify(a) } }; });
+    var src = map.getSource("alerts"); if (src) src.setData(alertData);
+    if (!list.length) { box.innerHTML = '<div class="empty">No open alerts.</div>'; return; }
+    list.forEach(function (a) {
+      var el = document.createElement("div"); el.className = "alert";
+      var tag = a.kind === "reporter_integrity" ? '<span class="tag rep">reporter</span>' : '<span class="tag ' + (a.level === "high" ? "high" : "elevated") + '">' + esc(a.level) + '</span>';
+      el.innerHTML = '<div class="hd"><span class="cell"></span>' + tag + '</div><div class="why"></div>';
+      el.querySelector(".cell").innerHTML = '<span class="risk">' + Number(a.peak_score).toFixed(2) + "</span> " + esc(a.technology + " " + a.mcc + "-" + a.mnc + " cell " + a.cell_id);
+      el.querySelector(".why").textContent = (a.reasons && a.reasons[0] ? a.reasons[0] : "") + " | " + a.n_devices + " device(s)";
+      el.addEventListener("click", function () { showAlert(a); });
+      box.appendChild(el);
+    });
+  }
+  function loadAlerts() {
+    if (!curKey) return;
+    fetch("/alerts?status=open", { headers: { "X-RTR-Key": curKey } })
+      .then(function (r) { return r.ok ? r.json() : (r.status === 404 ? "off" : null); })
+      .then(function (l) { if (l === "off") { $("alerts").innerHTML = '<div class="empty">RTR-AI is disabled on this server.</div>'; }
+                           else if (l) renderAlerts(l); })
+      .catch(function () {});
+  }
+  function onAi(d) {
+    var f = byKey[d.record_key]; if (f) { f.properties.risk = Math.max(d.risk, d.integrity); }
+  }
+  function add(o, live) {
+    stats.obs++; if (!o.ref_known) stats.unknown++; if (o.quarantined) stats.quar++;
+    if (o.latitude != null && o.longitude != null) {
+      var f = feature(o); points.features.push(f); byKey[o.record_key] = f;
+      if (points.features.length > MAX_POINTS) { var old = points.features.shift(); delete byKey[old.properties.rk]; }
+      f.properties.rk = o.record_key;
+      if (!fitted) { fitted = true; map.jumpTo({ center: [o.longitude, o.latitude], zoom: 14 }); }
+    }
+    if (live) feedItem(o);
+  }
+  function feedItem(o) {
+    var el = document.createElement("div"); el.className = "item";
+    var tag = o.quarantined ? '<span class="tag quar">quarantined</span>' : o.ref_known ? '<span class="tag known">known</span>' : '<span class="tag unknown">unknown cell</span>';
+    var when = o.timestamp_utc ? new Date(o.timestamp_utc).toLocaleTimeString() : "";
+    el.innerHTML = '<span class="cell"></span>' + tag + '<span class="meta"></span>';
+    el.querySelector(".cell").textContent = describe(o);
+    el.querySelector(".meta").textContent = when + " | device " + String(o.device_id).slice(0, 12) + " | " + o.n_neighbours + " neighbours | clock " + o.clock_quality;
+    var feed = $("feed"); feed.insertBefore(el, feed.firstChild);
+    while (feed.children.length > 60) feed.removeChild(feed.lastChild);
+  }
+  function fitAll() {
+    var f = points.features;
+    if (!hasMap || !f.length) return;
+    var b = f.reduce(function (acc, x) { var c = x.geometry.coordinates;
+      return [Math.min(acc[0], c[0]), Math.min(acc[1], c[1]), Math.max(acc[2], c[0]), Math.max(acc[3], c[1])]; },
+      [180, 90, -180, -90]);
+    map.fitBounds([[b[0], b[1]], [b[2], b[3]]], { padding: 48, maxZoom: 15, duration: 0 });
+    fitted = true;
+  }
+  function loadCells(key, src) {
+    fetch("/cells.geojson?source_type=" + encodeURIComponent(src), { headers: { "X-RTR-Key": key } })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (g) { if (g && map.getSource("cells")) map.getSource("cells").setData(g); })
+      .catch(function () {});
+  }
+  function connect() {
+    var key = $("key").value.trim(), src = $("src").value;
+    if (!key) { setStatus("err", "Enter a read API key"); return; }
+    store.set("rtr_live_read_key", key);
+    if (es) es.close(); if (cellTimer) clearInterval(cellTimer); if (alertTimer) clearInterval(alertTimer);
+    points.features = []; byKey = {}; stats = { obs: 0, unknown: 0, quar: 0 }; fitted = false; $("feed").innerHTML = "";
+    curKey = key; curSrc = src;
+    setStatus("", "Loading recent reports...");
+    fetch("/observations/recent?limit=2000&source_type=" + encodeURIComponent(src), { headers: { "X-RTR-Key": key } })
+      .then(function (r) { if (!r.ok) throw new Error(r.status === 401 || r.status === 403 ? "API key rejected" : "HTTP " + r.status); return r.json(); })
+      .then(function (rows) {
+        rows.reverse().forEach(function (o) { add(o, false); });
+        rows.slice(-30).forEach(feedItem); render();
+        fitAll();
+        es = new EventSource("/stream/observations?key=" + encodeURIComponent(key) + "&source_type=" + encodeURIComponent(src));
+        es.addEventListener("hello", function () { setStatus("live", "Live"); });
+        es.addEventListener("obs", function (ev) { try { add(JSON.parse(ev.data), true); render(); } catch (e) {} });
+        es.addEventListener("ai", function (ev) { try { onAi(JSON.parse(ev.data)); render(); } catch (e) {} });
+        es.addEventListener("alert", function () { loadAlerts(); });
+        loadAlerts(); alertTimer = setInterval(loadAlerts, 30000);
+        es.onerror = function () { setStatus("err", "Stream interrupted, retrying..."); };
+        loadCells(key, src); cellTimer = setInterval(function () { loadCells(key, src); }, 20000);
+      })
+      .catch(function (e) { setStatus("err", e.message); });
+  }
+  $("connect").addEventListener("click", connect);
+  $("key").addEventListener("keydown", function (e) { if (e.key === "Enter") connect(); });
+})();
+</script>
+</body>
+</html>

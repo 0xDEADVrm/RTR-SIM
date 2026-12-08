@@ -1,0 +1,955 @@
+{
+  "$defs": {
+    "Collection": {
+      "additionalProperties": false,
+      "properties": {
+        "android_version": {
+          "anyOf": [
+            {
+              "maximum": 20,
+              "minimum": 8,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Android Version"
+        },
+        "api_level": {
+          "anyOf": [
+            {
+              "maximum": 40,
+              "minimum": 26,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Api Level"
+        },
+        "device_class": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Device Class"
+        },
+        "freshness_s": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Freshness S"
+        },
+        "missing_reasons": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Missing Reasons",
+          "type": "object"
+        },
+        "permission_status": {
+          "anyOf": [
+            {
+              "enum": [
+                "fine",
+                "coarse",
+                "denied"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Permission Status"
+        },
+        "schema_version": {
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "source": {
+          "enum": [
+            "ANDROID",
+            "SIMULATOR",
+            "OPERATOR_FILE"
+          ],
+          "title": "Source",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source",
+        "schema_version"
+      ],
+      "title": "Collection",
+      "type": "object"
+    },
+    "DeviceState": {
+      "additionalProperties": false,
+      "properties": {
+        "battery_pct": {
+          "anyOf": [
+            {
+              "maximum": 100,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Battery Pct"
+        },
+        "rrc_state": {
+          "default": "UNKNOWN",
+          "enum": [
+            "IDLE",
+            "CONNECTED",
+            "UNKNOWN"
+          ],
+          "title": "Rrc State",
+          "type": "string"
+        },
+        "thermal_status": {
+          "anyOf": [
+            {
+              "maximum": 6,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Thermal Status"
+        }
+      },
+      "title": "DeviceState",
+      "type": "object"
+    },
+    "Location": {
+      "additionalProperties": false,
+      "properties": {
+        "accuracy_m": {
+          "exclusiveMinimum": 0,
+          "title": "Accuracy M",
+          "type": "number"
+        },
+        "latitude": {
+          "maximum": 90,
+          "minimum": -90,
+          "title": "Latitude",
+          "type": "number"
+        },
+        "longitude": {
+          "maximum": 180,
+          "minimum": -180,
+          "title": "Longitude",
+          "type": "number"
+        }
+      },
+      "required": [
+        "latitude",
+        "longitude",
+        "accuracy_m"
+      ],
+      "title": "Location",
+      "type": "object"
+    },
+    "Measurements": {
+      "additionalProperties": false,
+      "properties": {
+        "rsrp_dbm": {
+          "anyOf": [
+            {
+              "maximum": -44,
+              "minimum": -144,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rsrp Dbm"
+        },
+        "rsrq_db": {
+          "anyOf": [
+            {
+              "maximum": 3,
+              "minimum": -34,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rsrq Db"
+        },
+        "rssi_dbm": {
+          "anyOf": [
+            {
+              "maximum": -25,
+              "minimum": -120,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rssi Dbm"
+        },
+        "rssnr_db": {
+          "anyOf": [
+            {
+              "maximum": 30,
+              "minimum": -20,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rssnr Db"
+        },
+        "ss_rsrp_dbm": {
+          "anyOf": [
+            {
+              "maximum": -31,
+              "minimum": -156,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ss Rsrp Dbm"
+        },
+        "ss_rsrq_db": {
+          "anyOf": [
+            {
+              "maximum": 20,
+              "minimum": -43,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ss Rsrq Db"
+        },
+        "ss_sinr_db": {
+          "anyOf": [
+            {
+              "maximum": 40,
+              "minimum": -23,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ss Sinr Db"
+        }
+      },
+      "title": "Measurements",
+      "type": "object"
+    },
+    "Neighbour": {
+      "additionalProperties": false,
+      "properties": {
+        "arfcn": {
+          "anyOf": [
+            {
+              "maximum": 1023,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Arfcn"
+        },
+        "earfcn": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Earfcn"
+        },
+        "nrarfcn": {
+          "anyOf": [
+            {
+              "maximum": 3279165,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Nrarfcn"
+        },
+        "pci": {
+          "anyOf": [
+            {
+              "maximum": 1007,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pci"
+        },
+        "rsrp_dbm": {
+          "anyOf": [
+            {
+              "maximum": -44,
+              "minimum": -144,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rsrp Dbm"
+        },
+        "rsrq_db": {
+          "anyOf": [
+            {
+              "maximum": 3,
+              "minimum": -34,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rsrq Db"
+        },
+        "rssi_dbm": {
+          "anyOf": [
+            {
+              "maximum": -25,
+              "minimum": -120,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rssi Dbm"
+        },
+        "ss_rsrp_dbm": {
+          "anyOf": [
+            {
+              "maximum": -31,
+              "minimum": -156,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ss Rsrp Dbm"
+        },
+        "ss_rsrq_db": {
+          "anyOf": [
+            {
+              "maximum": 20,
+              "minimum": -43,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ss Rsrq Db"
+        },
+        "technology": {
+          "enum": [
+            "GSM",
+            "LTE",
+            "NR"
+          ],
+          "title": "Technology",
+          "type": "string"
+        }
+      },
+      "required": [
+        "technology"
+      ],
+      "title": "Neighbour",
+      "type": "object"
+    },
+    "Provenance": {
+      "additionalProperties": false,
+      "properties": {
+        "app_version": {
+          "anyOf": [
+            {
+              "maxLength": 32,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "App Version"
+        },
+        "collector_id": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Collector Id"
+        },
+        "device_model": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Device Model"
+        },
+        "os_version": {
+          "anyOf": [
+            {
+              "maxLength": 32,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Os Version"
+        },
+        "sensor_confidence": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": 0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sensor Confidence"
+        },
+        "source_id": {
+          "maxLength": 64,
+          "minLength": 1,
+          "title": "Source Id",
+          "type": "string"
+        },
+        "source_type": {
+          "enum": [
+            "android_ue",
+            "operator_file",
+            "simulator"
+          ],
+          "title": "Source Type",
+          "type": "string"
+        },
+        "trust_note": {
+          "anyOf": [
+            {
+              "maxLength": 200,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Trust Note"
+        }
+      },
+      "required": [
+        "source_type",
+        "source_id"
+      ],
+      "title": "Provenance",
+      "type": "object"
+    },
+    "Radio": {
+      "additionalProperties": false,
+      "properties": {
+        "arfcn": {
+          "anyOf": [
+            {
+              "maximum": 1023,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Arfcn"
+        },
+        "band": {
+          "anyOf": [
+            {
+              "maximum": 262,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Band"
+        },
+        "bandwidth_mhz": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0,
+              "maximum": 400,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Bandwidth Mhz"
+        },
+        "cell_id": {
+          "maximum": 68719476735,
+          "minimum": 0,
+          "title": "Cell Id",
+          "type": "integer"
+        },
+        "earfcn": {
+          "anyOf": [
+            {
+              "maximum": 262143,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Earfcn"
+        },
+        "lac": {
+          "anyOf": [
+            {
+              "maximum": 65535,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Lac"
+        },
+        "mcc": {
+          "pattern": "^\\d{3}$",
+          "title": "Mcc",
+          "type": "string"
+        },
+        "mnc": {
+          "pattern": "^\\d{2,3}$",
+          "title": "Mnc",
+          "type": "string"
+        },
+        "nrarfcn": {
+          "anyOf": [
+            {
+              "maximum": 3279165,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Nrarfcn"
+        },
+        "pci": {
+          "anyOf": [
+            {
+              "maximum": 1007,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pci"
+        },
+        "scs_khz": {
+          "anyOf": [
+            {
+              "enum": [
+                15,
+                30,
+                60,
+                120,
+                240
+              ],
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Scs Khz"
+        },
+        "tac": {
+          "anyOf": [
+            {
+              "maximum": 16777215,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Tac"
+        },
+        "technology": {
+          "enum": [
+            "GSM",
+            "LTE",
+            "NR"
+          ],
+          "title": "Technology",
+          "type": "string"
+        },
+        "timing_advance": {
+          "anyOf": [
+            {
+              "maximum": 3846,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Timing Advance"
+        }
+      },
+      "required": [
+        "technology",
+        "mcc",
+        "mnc",
+        "cell_id"
+      ],
+      "title": "Radio",
+      "type": "object"
+    },
+    "TimeBlock": {
+      "additionalProperties": false,
+      "description": "Three separate clocks. Only dt_prev_ms (an interval) may reach a model; everything else is evaluation-only.",
+      "properties": {
+        "clock_quality": {
+          "default": "unknown",
+          "enum": [
+            "ok",
+            "suspect",
+            "bad",
+            "unknown"
+          ],
+          "title": "Clock Quality",
+          "type": "string"
+        },
+        "clock_skew_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Clock Skew Ms"
+        },
+        "device_boot_id": {
+          "anyOf": [
+            {
+              "maxLength": 64,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Device Boot Id"
+        },
+        "device_monotonic_ns": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Device Monotonic Ns"
+        },
+        "dt_basis": {
+          "default": "none",
+          "enum": [
+            "monotonic",
+            "utc",
+            "none"
+          ],
+          "title": "Dt Basis",
+          "type": "string"
+        },
+        "dt_prev_ms": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Dt Prev Ms"
+        },
+        "ingest_epoch_ms": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ingest Epoch Ms"
+        }
+      },
+      "title": "TimeBlock",
+      "type": "object"
+    }
+  },
+  "$id": "https://rtr.invalid/schemas/measurement_v1.json",
+  "additionalProperties": false,
+  "properties": {
+    "collection": {
+      "$ref": "#/$defs/Collection"
+    },
+    "device_id": {
+      "maxLength": 128,
+      "minLength": 1,
+      "title": "Device Id",
+      "type": "string"
+    },
+    "device_state": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/DeviceState"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "location": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Location"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "measurements": {
+      "$ref": "#/$defs/Measurements"
+    },
+    "neighbours": {
+      "items": {
+        "$ref": "#/$defs/Neighbour"
+      },
+      "maxItems": 64,
+      "title": "Neighbours",
+      "type": "array"
+    },
+    "observation_id": {
+      "maxLength": 64,
+      "minLength": 8,
+      "title": "Observation Id",
+      "type": "string"
+    },
+    "provenance": {
+      "$ref": "#/$defs/Provenance"
+    },
+    "radio": {
+      "$ref": "#/$defs/Radio"
+    },
+    "schema_version": {
+      "const": "measurement_v1",
+      "default": "measurement_v1",
+      "title": "Schema Version",
+      "type": "string"
+    },
+    "time": {
+      "$ref": "#/$defs/TimeBlock"
+    },
+    "timestamp": {
+      "format": "date-time",
+      "title": "Timestamp",
+      "type": "string"
+    }
+  },
+  "required": [
+    "observation_id",
+    "device_id",
+    "timestamp",
+    "radio",
+    "measurements",
+    "collection",
+    "provenance"
+  ],
+  "title": "MeasurementRecord",
+  "type": "object",
+  "x-column-roles": {
+    "accuracy_m": "model_facing",
+    "android_version": "eval_only",
+    "api_level": "eval_only",
+    "app_version": "eval_only",
+    "arfcn": "model_facing",
+    "band": "model_facing",
+    "bandwidth_mhz": "model_facing",
+    "batch_id": "eval_only",
+    "battery_pct": "eval_only",
+    "cell_id": "eval_only",
+    "clock_quality": "eval_only",
+    "clock_skew_ms": "eval_only",
+    "collector_id": "eval_only",
+    "device_boot_id": "eval_only",
+    "device_class": "eval_only",
+    "device_id": "eval_only",
+    "device_model": "eval_only",
+    "device_monotonic_ns": "eval_only",
+    "dist_to_ref_m": "model_facing",
+    "dt_basis": "eval_only",
+    "dt_prev_ms": "model_facing",
+    "earfcn": "model_facing",
+    "freshness_s": "model_facing",
+    "ingest_epoch_ms": "eval_only",
+    "lac": "eval_only",
+    "latitude": "eval_only",
+    "loc_missing": "model_facing",
+    "longitude": "eval_only",
+    "mcc": "eval_only",
+    "missing_reasons": "eval_only",
+    "mnc": "eval_only",
+    "n_neighbours": "model_facing",
+    "nrarfcn": "model_facing",
+    "observation_id": "eval_only",
+    "os_version": "eval_only",
+    "pci": "model_facing",
+    "permission_status": "model_facing",
+    "quarantined": "eval_only",
+    "record_key": "key",
+    "ref_confidence": "model_facing",
+    "ref_known": "model_facing",
+    "ref_recent_only": "model_facing",
+    "rrc_state": "model_facing",
+    "rsrp_dbm": "model_facing",
+    "rsrq_db": "model_facing",
+    "rssi_dbm": "model_facing",
+    "rssnr_db": "model_facing",
+    "schema_version": "eval_only",
+    "scs_khz": "model_facing",
+    "sensor_confidence": "eval_only",
+    "source_id": "eval_only",
+    "source_type": "eval_only",
+    "ss_rsrp_dbm": "model_facing",
+    "ss_rsrq_db": "model_facing",
+    "ss_sinr_db": "model_facing",
+    "tac": "model_facing",
+    "technology": "model_facing",
+    "thermal_status": "eval_only",
+    "timestamp_utc": "eval_only",
+    "timing_advance": "model_facing",
+    "trust_note": "eval_only"
+  },
+  "x-contracts-version": "1.0.0"
+}

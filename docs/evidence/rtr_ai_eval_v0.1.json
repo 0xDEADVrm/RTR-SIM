@@ -1,0 +1,383 @@
+{
+ "protocol": "EP-S (cross-seed)",
+ "split": {
+  "train": [
+   1,
+   2,
+   3,
+   4
+  ],
+  "val": [
+   5,
+   6
+  ],
+  "test": [
+   7,
+   8
+  ]
+ },
+ "simulator": {
+  "n_sites": 40,
+  "n_devices": 120,
+  "duration_s": 3600,
+  "city_radius_m": 1400,
+  "schedule": "randomized",
+  "sybil_stealth_level": 1,
+  "rogue_tac_mode": "random_unused",
+  "label_policy": "evidence_strict"
+ },
+ "target_fpr_on_val_normal": 0.01,
+ "engine": {
+  "warmup_reports": 500,
+  "ml_enabled": true,
+  "ml_warmup": 2000,
+  "ml_refit_every": 5000,
+  "ml_train_max_risk": 0.2,
+  "ml_seed": 0,
+  "elevated": 0.5,
+  "high": 0.7,
+  "min_devices_high": 2,
+  "incident_timeout_s": 1800.0,
+  "max_cells": 200000,
+  "max_devices": 100000
+ },
+ "disclaimer": "Synthetic RTR-SIM data only. Not evidence of real-world detection performance.",
+ "learned_fusion": {
+  "coef": {
+   "reference": 3.852,
+   "reference_avail": -0.561,
+   "new_cell": -0.101,
+   "new_cell_avail": -0.361,
+   "identity": 7.601,
+   "identity_avail": -4.544,
+   "spatial": -0.076,
+   "spatial_avail": -0.031,
+   "mobility": 0.0,
+   "mobility_avail": -0.105,
+   "downgrade": 6.374,
+   "downgrade_avail": -0.561,
+   "neighbours": 5.591,
+   "neighbours_avail": 0.03,
+   "signal": -1.544,
+   "signal_avail": 0.03,
+   "anomaly": -0.407,
+   "anomaly_avail": 6.054
+  },
+  "intercept": -0.577,
+  "S9_fit_on_train_only": {
+   "fit_on_train_only": true
+  },
+  "warning": "simulator-calibrated: not validated on real data"
+ },
+ "report_level": {
+  "noisy_or": {
+   "threshold_risk": 0.4948,
+   "threshold_integrity": 0.0,
+   "simulated_malicious": {
+    "pr_auc": 0.2770474748489253,
+    "prevalence": 0.0238,
+    "recall_at_threshold": 0.2881
+   },
+   "reporter_integrity": {
+    "pr_auc": 0.9792741507583406,
+    "prevalence": 0.0084,
+    "recall_at_threshold": 1.0
+   },
+   "normal_fpr_test": 0.0088,
+   "benign_anomaly_alarm_rate": 0.0839,
+   "per_scenario": {
+    "cell_outage": {
+     "n": 699,
+     "alarm_rate": 0.0057
+    },
+    "cloned_parameters": {
+     "n": 715,
+     "alarm_rate": 0.2951,
+     "alarm_rate_camped_on_rogue": 0.9541
+    },
+    "congestion_surge": {
+     "n": 560,
+     "alarm_rate": 0.0036
+    },
+    "coverage_disturbance": {
+     "n": 467,
+     "alarm_rate": 0.0086
+    },
+    "downgrade_like": {
+     "n": 559,
+     "alarm_rate": 0.4794,
+     "alarm_rate_camped_on_rogue": 0.8133
+    },
+    "evasive_clone": {
+     "n": 448,
+     "alarm_rate": 0.0268,
+     "alarm_rate_camped_on_rogue": 0.0517
+    },
+    "maintenance": {
+     "n": 1466,
+     "alarm_rate": 0.0853
+    },
+    "mobile_anomaly": {
+     "n": 295,
+     "alarm_rate": 0.3051,
+     "alarm_rate_camped_on_rogue": 0.819
+    },
+    "new_site": {
+     "n": 636,
+     "alarm_rate": 0.2925
+    },
+    "normal": {
+     "n": 78217,
+     "alarm_rate": 0.0088
+    },
+    "reporting_poisoning": {
+     "n": 715,
+     "alarm_rate": 1.0
+    }
+   }
+  },
+  "learned_fusion": {
+   "threshold_risk": 0.8503,
+   "threshold_integrity": 0.0,
+   "simulated_malicious": {
+    "pr_auc": 0.3221048014852788,
+    "prevalence": 0.0238,
+    "recall_at_threshold": 0.3114
+   },
+   "reporter_integrity": {
+    "pr_auc": 0.9792741507583406,
+    "prevalence": 0.0084,
+    "recall_at_threshold": 1.0
+   },
+   "normal_fpr_test": 0.0099,
+   "benign_anomaly_alarm_rate": 0.0415,
+   "per_scenario": {
+    "cell_outage": {
+     "n": 699,
+     "alarm_rate": 0.0
+    },
+    "cloned_parameters": {
+     "n": 715,
+     "alarm_rate": 0.3245,
+     "alarm_rate_camped_on_rogue": 0.9771
+    },
+    "congestion_surge": {
+     "n": 560,
+     "alarm_rate": 0.0321
+    },
+    "coverage_disturbance": {
+     "n": 467,
+     "alarm_rate": 0.0021
+    },
+    "downgrade_like": {
+     "n": 559,
+     "alarm_rate": 0.5098,
+     "alarm_rate_camped_on_rogue": 0.8178
+    },
+    "evasive_clone": {
+     "n": 448,
+     "alarm_rate": 0.1362,
+     "alarm_rate_camped_on_rogue": 0.4569
+    },
+    "maintenance": {
+     "n": 1466,
+     "alarm_rate": 0.0716
+    },
+    "mobile_anomaly": {
+     "n": 295,
+     "alarm_rate": 0.1695,
+     "alarm_rate_camped_on_rogue": 0.4286
+    },
+    "new_site": {
+     "n": 636,
+     "alarm_rate": 0.055
+    },
+    "normal": {
+     "n": 78217,
+     "alarm_rate": 0.0099
+    },
+    "reporting_poisoning": {
+     "n": 715,
+     "alarm_rate": 1.0
+    }
+   }
+  }
+ },
+ "incident_level_noisy_or": {
+  "level": "high (>= 0.7 and >= 2 independent elevated devices)",
+  "events": [
+   {
+    "seed": 7,
+    "event_id": "evt-000",
+    "scenario": "evasive_clone",
+    "class": "simulated_malicious",
+    "detected": false,
+    "latency_s": null,
+    "duration_s": 339.0
+   },
+   {
+    "seed": 7,
+    "event_id": "evt-004",
+    "scenario": "mobile_anomaly",
+    "class": "simulated_malicious",
+    "detected": true,
+    "latency_s": 2.1,
+    "duration_s": 299.0
+   },
+   {
+    "seed": 7,
+    "event_id": "evt-005",
+    "scenario": "reporting_poisoning",
+    "class": "reporter_integrity",
+    "detected": true,
+    "latency_s": 11.5,
+    "duration_s": 340.0
+   },
+   {
+    "seed": 7,
+    "event_id": "evt-006",
+    "scenario": "downgrade_like",
+    "class": "simulated_malicious",
+    "detected": true,
+    "latency_s": 8.2,
+    "duration_s": 269.0
+   },
+   {
+    "seed": 7,
+    "event_id": "evt-008",
+    "scenario": "cloned_parameters",
+    "class": "simulated_malicious",
+    "detected": true,
+    "latency_s": 15.3,
+    "duration_s": 374.0
+   },
+   {
+    "seed": 8,
+    "event_id": "evt-000",
+    "scenario": "evasive_clone",
+    "class": "simulated_malicious",
+    "detected": false,
+    "latency_s": null,
+    "duration_s": 268.0
+   },
+   {
+    "seed": 8,
+    "event_id": "evt-001",
+    "scenario": "downgrade_like",
+    "class": "simulated_malicious",
+    "detected": true,
+    "latency_s": 13.1,
+    "duration_s": 219.0
+   },
+   {
+    "seed": 8,
+    "event_id": "evt-003",
+    "scenario": "reporting_poisoning",
+    "class": "reporter_integrity",
+    "detected": true,
+    "latency_s": 7.5,
+    "duration_s": 264.0
+   },
+   {
+    "seed": 8,
+    "event_id": "evt-007",
+    "scenario": "mobile_anomaly",
+    "class": "simulated_malicious",
+    "detected": true,
+    "latency_s": 43.9,
+    "duration_s": 249.0
+   },
+   {
+    "seed": 8,
+    "event_id": "evt-008",
+    "scenario": "cloned_parameters",
+    "class": "simulated_malicious",
+    "detected": true,
+    "latency_s": 2.5,
+    "duration_s": 241.0
+   }
+  ],
+  "by_scenario": {
+   "evasive_clone": {
+    "events": 2,
+    "detected": 0,
+    "latencies_s": []
+   },
+   "mobile_anomaly": {
+    "events": 2,
+    "detected": 2,
+    "latencies_s": [
+     2.1,
+     43.9
+    ]
+   },
+   "reporting_poisoning": {
+    "events": 2,
+    "detected": 2,
+    "latencies_s": [
+     11.5,
+     7.5
+    ]
+   },
+   "downgrade_like": {
+    "events": 2,
+    "detected": 2,
+    "latencies_s": [
+     8.2,
+     13.1
+    ]
+   },
+   "cloned_parameters": {
+    "events": 2,
+    "detected": 2,
+    "latencies_s": [
+     15.3,
+     2.5
+    ]
+   }
+  },
+  "false_alarm_incidents": {
+   "n": 15,
+   "hours": 2.0002738888888887,
+   "infrastructure": 15,
+   "reporter_integrity": 0,
+   "on_benign_event_cells": 12,
+   "per_hour": 7.499
+  },
+  "note": "incidents use the default noisy-OR fusion (what ships live)"
+ },
+ "throughput": {
+  "1": {
+   "reports": 42297,
+   "ms_per_report": 0.349
+  },
+  "2": {
+   "reports": 42329,
+   "ms_per_report": 0.307
+  },
+  "3": {
+   "reports": 42312,
+   "ms_per_report": 0.352
+  },
+  "4": {
+   "reports": 42320,
+   "ms_per_report": 0.35
+  },
+  "5": {
+   "reports": 42315,
+   "ms_per_report": 0.349
+  },
+  "6": {
+   "reports": 42306,
+   "ms_per_report": 0.331
+  },
+  "7": {
+   "reports": 42431,
+   "ms_per_report": 0.33
+  },
+  "8": {
+   "reports": 42346,
+   "ms_per_report": 0.336
+  }
+ }
+}
