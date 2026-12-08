@@ -8,6 +8,7 @@
   python -m rtr_live add-mapping FILE          install an operator-file column mapping
   python -m rtr_live inspect-termux FILE       check a raw Termux capture against the adapter
   python -m rtr_live export --out DIR          separated feature / evaluation parquet export
+  python -m rtr_live eval-real --out DIR       alert precision (analyst verdicts) + recall/latency (known incidents)
   python -m rtr_live replay-sim RUN_DIR        stream an RTR-SIM run into the live service (labels never sent)
   python -m rtr_live loadtest                  N concurrent signed device streams; reports latency percentiles
   python -m rtr_live status                    counts and recent integrity events
@@ -133,6 +134,24 @@ def cmd_export(a):
     print(json.dumps(m["tables"], indent=2))
 
 
+def cmd_eval_real(a):
+    from .ai import AI_SCHEMA
+    from .real_eval import evaluate_real, load_known_incidents, markdown
+    st = _store(a)
+    st.ensure_schema(AI_SCHEMA)                    # a database that never ran the AI simply has no alerts yet
+    known = load_known_incidents(a.known_incidents) if a.known_incidents else None
+    c = st.reader()
+    try:
+        res = evaluate_real(c, known, level=a.level)
+    finally:
+        c.close()
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "real_eval.json").write_text(json.dumps(res, indent=1, default=str))
+    (out / "real_eval.md").write_text(markdown(res))
+    print(markdown(res))
+
+
 def _ensure_devices(st: Store, source: str, source_type: str, device_ids):
     """Create (or reuse) a source + per-device keys for local tools. Returns (api_key, {device_id: private_key})."""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -229,6 +248,10 @@ def main(argv=None):
     x = sub.add_parser("add-mapping"); x.set_defaults(fn=cmd_add_mapping); x.add_argument("file")
     x = sub.add_parser("inspect-termux"); x.set_defaults(fn=cmd_inspect_termux); x.add_argument("file"); x.add_argument("--quiet", action="store_true")
     x = sub.add_parser("export"); x.set_defaults(fn=cmd_export); x.add_argument("--out", required=True); x.add_argument("--include-quarantined", action="store_true")
+    x = sub.add_parser("eval-real"); x.set_defaults(fn=cmd_eval_real)
+    x.add_argument("--out", default="data/live_eval", help="writes real_eval.json / real_eval.md (never mixed with simulator results)")
+    x.add_argument("--known-incidents", help="CSV of independently known incidents: incident_id,technology,mcc,mnc,cell_id,start_utc,end_utc,source")
+    x.add_argument("--level", choices=["elevated", "high"], default="high")
     x = sub.add_parser("replay-sim"); x.set_defaults(fn=cmd_replay_sim)
     x.add_argument("run_dir"); x.add_argument("--url", default="http://127.0.0.1:8787"); x.add_argument("--speed", type=float, default=0.0,
                    help="1.0 = real time, 10 = ten times faster, 0 = as fast as possible"); x.add_argument("--batch", type=int, default=20)

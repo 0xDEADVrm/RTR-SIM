@@ -1,4 +1,4 @@
-# RTR-AI: real-time detection engine (v0.1.0)
+# RTR-AI: real-time detection engine (v0.2.0)
 
 RTR-AI scores every real phone report that RTR-LIVE stores, as it arrives, and groups suspicious reports into alerts
 an analyst can verify on the live map. The same code scores RTR-SIM runs offline, so it can be measured on held-out
@@ -35,12 +35,12 @@ phone (Termux) ── signed batch ──> RTR-LIVE ingest ──> observations 
 
 | Detector | Evidence | Benign explanations to rule out |
 |---|---|---|
-| reference | cell absent from OpenCellID/operator data (weak alone, strong when also newly appeared), or seen far from its reference position | incomplete crowd data, new legitimate cell |
+| reference | cell absent from OpenCellID/operator data (always weak: crowd data is incomplete, and a new legitimate site is absent too; newness is judged only by new_cell, so the same fact is not counted twice), recently added entry, or seen far from its reference position | incomplete crowd data, new legitimate cell |
 | new_cell | a cell appears in an area whose coverage is already established (not judged during cold start) | new site, temporary cell, maintenance |
 | identity | an established cell's PCI / channel / TAC changes; a new cell id announces the PCI+channel of an established nearby cell (clone signature); same-PCI neighbour on the same channel | operator re-planning |
 | spatial | report far outside the area where this cell is usually observed | GPS error, long-range edge coverage |
-| mobility | the area where a cell is observed moves over 15 min, seen by several devices | devices travelling together |
-| downgrade | 4G/5G to 2G while other phones nearby stay on 4G/5G, with an unusually strong 2G signal | coverage hole, outage, 2G-only setting |
+| mobility | the observation centroid travels steadily in one direction across three windows (2.5 to 15 min), far compared with how spread out the observing devices are within each window; cells known since the deployment started need much stronger evidence; full weight only once it has fired twice in 3 min | devices travelling together |
+| downgrade | 4G/5G to 2G while other phones nearby stay on 4G/5G, with an unusually strong 2G signal; more confident when the phone stays held on 2G for consecutive reports | coverage hole, outage, 2G-only setting |
 | neighbours | neighbour list unlike the cell's established neighbourhood | indoor/floor change, re-planning |
 | signal | signal far above the cell's usual level | standing next to a site, repeaters |
 | anomaly | Isolation Forest learned online from **this deployment's** own low-risk reports (warm-up `ai_ml_warmup`); features are relative to the cell's / device's history, with no identity, absolute time or position | unusual but legitimate conditions |
@@ -104,41 +104,60 @@ area is established, and the anomaly model scores only after its warm-up. Import
 
 ## 3. Measured on RTR-SIM (held-out seeds)
 
-Evidence: `docs/evidence/rtr_ai_eval_v0.1.json` and `.md`. Reproduce:
-`.venv/bin/python -m rtr_ai evaluate-sim --out docs/evidence` (about 5 minutes).
+Evidence: `docs/evidence/rtr_ai_eval_v0.2.json` and `.md` (v0.1 kept alongside for comparison). Reproduce:
+`.venv/bin/python -m rtr_ai evaluate-sim --out docs/evidence` (about 5 minutes). All output is labelled
+`"data_kind": "simulator"`; real-data results come only from `rtr_live eval-real` and are never merged with these.
 
 Setup: realistic simulator options (randomised schedule, stealthy Sybils, random rogue TAC, strict labels), 40 sites,
-120 phones, 1 h per seed, about 42,000 reports per seed. EP-S: train seeds 1–4 (used only to fit the optional learned
-fusion), validation 5–6 (thresholds set at 1% false positives on normal reports), test 7–8. Default noisy-OR fusion:
+120 phones, 1 h per seed, about 42,000 reports per seed. EP-S: train seeds 1–4 (used to fit the optional learned
+fusion and, in v0.2, to tune the new mobility thresholds), validation 5–6 (thresholds set at 1% false positives on
+normal reports), test 7–8, never used for tuning. Default noisy-OR fusion:
 
-| Held-out attack (2 events each) | Alert raised (high) | Median time to alert | Reports flagged while camped on the rogue cell |
-|---|---|---|---|
-| 2G downgrade | 2 / 2 | 11 s | 81% |
-| Cloned parameters (new cell id, cloned PCI) | 2 / 2 | 9 s | 95% |
-| Mobile rogue (cell on wheels) | 2 / 2 | 23 s | 82% |
-| Reporter poisoning (stealthy Sybils) | 2 / 2 | 10 s | 100% of poisoned reports |
-| Evasive clone (same cell id) | **0 / 2** | – | 5% |
+| Held-out attack (2 events each) | High alert, v0.1 | High alert, v0.2 | Time to alert (v0.2) | Camped reports flagged (v0.2) |
+|---|---|---|---|---|
+| 2G downgrade | 2 / 2 | 2 / 2 | 8 s, 13 s | 81% |
+| Cloned parameters (new cell id, cloned PCI) | 2 / 2 | 2 / 2 | 15 s, 3 s | 95% |
+| Reporter poisoning (stealthy Sybils) | 2 / 2 | 2 / 2 | 12 s, 8 s | 100% of poisoned reports |
+| Mobile rogue (cell on wheels) | 2 / 2 | 1 / 2 | 108 s | 17% |
+| Evasive clone (same cell id) | 0 / 2 | 1 / 2 | 218 s | 18% |
 
-* False alarms: 15 high alerts in 2 test hours on cells not involved in an attack; 12 of these were cells created by
-  benign events (new sites, maintenance re-tunes): real new cells an analyst should check anyway. That leaves 3 in
-  2 hours on ordinary cells.
-* Report level: normal false-positive rate 0.9% at the validation threshold; PR-AUC 0.28 for malicious reports
-  (prevalence 2.4%) and 0.98 for poisoned reports (prevalence 0.8%). The malicious PR-AUC is low partly because strict
-  labels include every report that merely *lists* a rogue cell as a neighbour, which a serving-cell detector rarely
-  flags.
-* The learned fusion (simulator-calibrated) raises malicious PR-AUC to 0.32 and evasive-clone recall to 46% of camped
-  reports, but lowers mobile-rogue recall. It stays off by default.
-* Gate S8 (causality) is run on the real engine in `tests/ai`; S9 (fusion fitted on train seeds only) passes.
-* Speed: 0.34 ms per report, single thread, all detectors plus the Isolation Forest.
+| Measure on the test seeds | v0.1 | v0.2 |
+|---|---|---|
+| Attack events detected | 8 / 10 | 8 / 10 |
+| False high alerts in 2 h (cells not under attack) | 15 | 12 |
+| ...of which on cells from benign events (new sites, maintenance) | 12 | 9 |
+| Normal reports flagged | 0.88% | 0.80% |
+| Benign-anomaly reports flagged | 8.4% | 3.2% |
+| New-site reports flagged | 29% | 0.9% |
+| PR-AUC, malicious reports (prevalence 2.4%) | 0.277 | 0.268 |
+| PR-AUC, poisoned reports (prevalence 0.8%) | 0.979 | 0.979 |
 
-Small samples: 2 test events per attack type. Treat these as a working-system check, not a precise rate.
+What changed in v0.2 and why the numbers moved:
+
+* **Newness is no longer counted twice.** "Not in OpenCellID" and "new in this area" describe the same fact, and adding
+  them pushed legitimate new sites over the alert threshold. Reference absence is now always weak; novelty alone
+  carries newness. Benign new-site alarms fell from 29% to 0.9% of their reports.
+* **Mobile rogues are now caught by moving, not by being uncatalogued.** v0.1 caught them through that same double
+  count. The mobility detector was rebuilt (local spread instead of the cell's all-time spread, a steady-direction
+  check, 2.5-minute minimum instead of 6, persistence, stricter for cells known since the start). On the training
+  seeds this raised mobile detection from 2 to 3 of 4; on the held-out test seeds it went from 2 to 1 of 2, and
+  detection takes longer (108 s). With 2 events per type this swing is within noise; it is reported as measured.
+* **Sustained 2G capture** raises downgrade confidence beyond a one-off reselection.
+* One of the two evasive clones is now caught (by the rebuilt mobility and neighbour evidence), late (218 s).
+
+The learned fusion (simulator-calibrated, off by default) gives malicious PR-AUC 0.320 and flags 50% of
+evasive-clone camped reports, refitted on the v0.2 detectors. Gate S8 (causality) runs on the real engine in
+`tests/ai`; S9 (fusion fitted on train seeds only) passes. Speed: about 0.39 ms per report, single thread.
+
+Small samples: 2 test events per attack type. Treat these as a working-system check, not precise rates.
 
 ## 4. Limitations
 
 * All numbers above are synthetic. They show the engine works on the scenarios RTR-SIM models; they do not show it
   works on real networks.
-* The evasive clone (same cell identity, small power advantage, 120–220 m from the real cell) is mostly not detected.
-  Detecting it reliably needs measurements phones do not expose (or RF hardware, which is out of scope).
+* The evasive clone (same cell identity, small power advantage, 120–220 m from the real cell) is caught at most late
+  and unreliably (1 of 2 test events, after 218 s). Detecting it reliably needs measurements phones do not expose.
+* Mobile rogues need at least 2.5 minutes of located reports from 3 or more devices before mobility can judge them.
 * Real networks have PCI collisions, unlisted cells and odd TACs. Expect more benign alerts than in simulation until
   thresholds are tuned on your own analyst-labelled data.
 * Termux:API key names are not verified on every Android version; Android exposes timing advance only while connected.

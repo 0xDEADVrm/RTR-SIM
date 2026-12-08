@@ -124,7 +124,7 @@ def evaluate(seeds=range(1, 9), train=(1, 2, 3, 4), val=(5, 6), test=(7, 8), *, 
         runs[s] = (join_labels(df, data[s]), incs, st)
         progress(f"seed {s}: {st['reports']} reports, {st['ms_per_report']:.2f} ms/report, {time.time() - t:.0f}s")
 
-    res = {"protocol": "EP-S (cross-seed)", "split": {"train": list(train), "val": list(val), "test": list(test)},
+    res = {"data_kind": "simulator", "protocol": "EP-S (cross-seed)", "split": {"train": list(train), "val": list(val), "test": list(test)},
            "simulator": kw, "target_fpr_on_val_normal": target_fpr, "engine": asdict(cfg),
            "disclaimer": "Synthetic RTR-SIM data only. Not evidence of real-world detection performance."}
 

@@ -1,5 +1,28 @@
 # Changelog
 
+## Scope policy, RTR-AI 0.2.0, external captures, real-data evaluation — unreleased
+### Added
+- `SECURITY.md`: the five scope guarantees as explicit policy (receive-only; no IMSI/IMEI/MSISDN/SMS/calls; alerts
+  are evidence, not proof; results measured on simulator data only; no 3GPP compliance claim). README scope notice.
+- `tests/test_scope_policy.py`: fails the build if the collector runs anything outside its allow-list
+  (`termux-telephony-cellinfo`, `termux-location`, `termux-battery-status`, `getprop`), if the data path gains a
+  transmit / modem / base-station / identity-accessor token, or if the contract gains an identity or content field.
+- External captures from licensed receive-only equipment through the operator-file path:
+  `configs/live/scanner_capture_example.json` (mixed LTE/NR/GSM; TAC vs LAC handled per technology) with its own trust
+  note (independent observer, not operator ground truth, not a rogue label).
+- `rtr_live eval-real` and `rtr_live/real_eval.py`: alert precision from analyst verdicts, recall / missed incidents /
+  time to alert from an independent known-incidents CSV; recall reported as unknown (not zero) without that file.
+  Output labelled `"data_kind": "real"`; simulator evaluation output now labelled `"data_kind": "simulator"`.
+- Evidence `docs/evidence/rtr_ai_eval_v0.2.{json,md}` (v0.1 kept for comparison); fusion file refitted.
+### Changed (RTR-AI 0.2.0)
+- Reference absence is always weak and no longer restacked with novelty (the same "uncatalogued" fact was counted
+  twice). Held-out test seeds: benign new-site alarms 29% -> 0.9% of their reports; false high alerts 15 -> 12.
+- Mobility detector rebuilt: local within-window spread as the scale, steady-direction check over three windows,
+  2.5-minute minimum (was 6, longer than simulated mobile events), persistence, stricter for cells known since the
+  start. Thresholds tuned on training seeds only.
+- Downgrade: sustained 2G capture while the area stays on 4G/5G raises confidence.
+- Held-out detection count unchanged (8 of 10 events): mobile rogue 2 -> 1 of 2, evasive clone 0 -> 1 of 2.
+
 ## RTR-AI 0.1.0 (integrated into RTR-LIVE) — unreleased
 ### Added
 - `rtr_ai`: causal, deterministic real-time engine. Detectors with reasons (reference, novelty in established areas,

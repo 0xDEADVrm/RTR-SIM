@@ -6,6 +6,11 @@ separate folder** so RTR-AI never sees labels and RTR-EVAL can score it.
 > Synthetic data from simplified radio models, **not calibrated to a real network**. Results on it are not evidence of
 > real-world detection. v0.2 datasets are **not comparable** with v0.1 (new propagation, bands, mobility, RNG use).
 
+> **Scope (receive-only).** RTR never transmits on cellular bands, never connects to a base station, never intercepts
+> traffic, and never collects IMSI, IMEI, phone numbers, SMS or calls. Alerts are risk evidence, not proof; detection
+> is measured on simulator data only; the radio models are research approximations (no 3GPP compliance claim). These
+> five guarantees are policy — see [SECURITY.md](SECURITY.md), enforced by `tests/test_scope_policy.py`.
+
 ## What changed in v0.2
 | # | Engine | Module | Highlights |
 |---|---|---|---|

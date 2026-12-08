@@ -1,0 +1,29 @@
+{
+  "name": "scanner_capture_example",
+  "delimiter": ",",
+  "timestamp_column": "utc_time",
+  "timestamp_format": "%Y-%m-%dT%H:%M:%SZ",
+  "timestamp_timezone_utc": true,
+  "device_id_column": "receiver_id",
+  "columns": {
+    "technology": "rat",
+    "mcc": "mcc",
+    "mnc": "mnc",
+    "cell_id": "cell_id",
+    "pci": "pci",
+    "tac": "tac",
+    "earfcn": "earfcn",
+    "arfcn": "arfcn",
+    "nrarfcn": "nrarfcn",
+    "rsrp_dbm": "rsrp",
+    "rsrq_db": "rsrq",
+    "rssnr_db": "sinr",
+    "rssi_dbm": "rssi",
+    "latitude": "lat",
+    "longitude": "lon",
+    "accuracy_m": "pos_acc_m",
+    "lac": "lac"
+  },
+  "constants": {},
+  "trust_note": "external RF survey capture from separately operated, licensed receive-only equipment; treated as an independent observer (may itself observe an anomaly), NOT operator ground truth and NOT a rogue-cell label"
+}

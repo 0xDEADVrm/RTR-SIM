@@ -46,6 +46,41 @@ def test_downgrade_needs_transition_or_context():
     assert D.downgrade(rep(110, tech="GSM", rsrp=-95), None, {"a": "GSM", "b": "GSM", "c": "GSM"}).score == 0
 
 
+def _profile(points):
+    from rtr_ai.state import CellProfile
+    p = CellProfile(points[0][0], (13.0, 80.0))
+    for t, dev, lat, lon in points:
+        p.update(rep(t, dev=dev, lat=lat, lon=lon, acc=10.0))
+    return p
+
+
+def test_mobility_fires_on_steady_motion_not_on_a_fixed_cell():
+    rng = np.random.default_rng(5)
+    moving, still = [], []
+    for k in range(30):                               # 3 devices, 5 minutes, observation area drifts ~20 m per 10 s
+        for d in range(3):
+            moving.append((k * 10.0 + d, f"d{d}", 13.0 + k * 0.00018, 80.0 + d * 0.0003))
+            still.append((k * 10.0 + d, f"d{d}", 13.0 + rng.normal(0, 0.0008), 80.0 + rng.normal(0, 0.0008)))
+    nxt = rep(301.0, dev="d0", lat=13.0 + 30 * 0.00018, lon=80.0)
+    pm, ps = _profile(moving), _profile(still)
+    half = D.mobility(nxt, pm, young=True)
+    assert half.score > 0 and "steadily in one direction" in half.reason
+    pm.mob_fires.extend([290.0, 295.0])               # mobility already fired twice in the last 3 minutes
+    full = D.mobility(nxt, pm, young=True)
+    assert full.score == pytest.approx(min(1.0, 2 * half.score))  # persistence: half weight until it repeats
+    assert D.mobility(nxt, pm, young=False).score < full.score     # an established cell needs stronger evidence
+    assert D.mobility(rep(301.0, dev="d0", lat=13.0, lon=80.0), ps, young=True).score == 0
+    assert not D.mobility(nxt, _profile(moving[:9]), young=True).available   # under 2.5 min of history
+
+
+def test_downgrade_persistence_raises_confidence():
+    from rtr_ai.state import DeviceState
+    others = {"a": "LTE", "b": "LTE", "c": "NR"}
+    r = rep(200, tech="GSM", rsrp=-80)
+    brief = D.downgrade(r, DeviceState(last_tech="GSM", last_t=190.0, gsm_run=0), others)
+    held = D.downgrade(r, DeviceState(last_tech="GSM", last_t=190.0, gsm_run=4), others)
+    assert held.score > brief.score and "consecutive reports" in held.reason
+
 def test_clone_of_an_established_cells_physical_identity():
     e = Engine(EngineConfig(ml_enabled=False, warmup_reports=0))
     for i in range(60):                                                  # established legit cell 1001, PCI 10
@@ -79,11 +114,14 @@ def test_coordinated_clock_phase_is_detected_and_independent_phones_are_not():
     assert run(list(rng.uniform(0, 10, 10))).integrity == 0               # ten phones, independent phases
 
 
-def test_reference_absence_is_weak_unless_the_cell_is_also_new():
+def test_reference_absence_is_weak_and_not_coupled_to_novelty():
+    # Absence from crowd data is weak on its own and is NOT restacked when the cell is also new: the two are the same
+    # fact (uncatalogued), so coupling them produced a false alarm on every legitimate new site. Novelty carries the
+    # newness; a catalogued cell seen far from its position stays strong.
     ref = ReferenceIndex()
     ref.add("LTE", "404", "45", 1, 13.0, 80.0, 1000, samples=50, changeable=0)
     assert D.reference(rep(0, cell=2), ref).score == pytest.approx(0.15)
-    assert D.reference(rep(0, cell=2), ref, D.Evidence(0.5, True)).score == pytest.approx(0.6)
+    assert D.reference(rep(0, cell=2), ref, D.Evidence(0.5, True)).score == pytest.approx(0.15)  # novelty does not restack
     far = D.reference(rep(0, cell=1, lat=13.2), ref)
     assert far.score > 0.5 and "km from its reference" in far.reason
     assert not D.reference(rep(0, cell=2), ReferenceIndex()).available

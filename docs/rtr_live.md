@@ -104,6 +104,38 @@ curl -X POST "http://127.0.0.1:8787/ingest/measurement-file?mapping=drive_test_e
 ```
 Vendor formats differ: copy the example mapping and set your column names, or subclass `MeasurementFileParser`.
 
+### External captures from licensed test equipment (receive-only)
+Measurements logged by separately operated, licensed receive-only equipment (a cellular scanner, a test-network
+analyser, an SDR used as a receiver) are imported as files through the same operator-file path. RTR itself never
+drives a radio. The example mapping carries its own trust note: such a capture is an **independent observer** that may
+itself see an anomaly, not operator ground truth and not a rogue-cell label. Its rows are scored by RTR-AI like phone
+reports.
+```fish
+.venv/bin/python -m rtr_live add-source --id lab-scanner --type operator_file --scopes file
+.venv/bin/python -m rtr_live add-mapping configs/live/scanner_capture_example.json
+curl -X POST "http://127.0.0.1:8787/ingest/measurement-file?mapping=scanner_capture_example" \
+     -H "X-RTR-Key: <lab-scanner key>" -H "X-RTR-Batch-Id: scan-2026-12-08-a" --data-binary @scan.csv
+```
+Expected columns: `utc_time` (e.g. `2026-12-01T10:00:00Z`), `receiver_id`, `rat` (LTE/NR/GSM), `mcc`, `mnc`,
+`cell_id`, `pci`, `tac` (LTE/NR) or `lac` (GSM), `earfcn`/`arfcn`/`nrarfcn`, `rsrp`, `rsrq`, `sinr`, `rssi`, `lat`,
+`lon`, `pos_acc_m`. Leave a column empty when it does not apply; a GSM row with a TAC is rejected by the contract.
+Rename the right-hand side of the mapping to match your equipment's export. Only capture where you are authorised to.
+
+### Real-data evaluation (kept separate from simulator results)
+```fish
+.venv/bin/python -m rtr_live eval-real --out data/live_eval                                   # alert precision only
+.venv/bin/python -m rtr_live eval-real --known-incidents known.csv --out data/live_eval       # + recall and latency
+```
+Two independent kinds of real evidence, never merged with each other or with simulator numbers:
+* **Analyst verdicts** on alerts give precision (over reviewed alerts only) and alerts per day.
+* An **independent known-incidents file**, for example an authorised red-team or test-lab log, gives recall, missed
+  incidents and time to alert:
+  `incident_id,technology,mcc,mnc,cell_id,start_utc,end_utc,source` (UTC timestamps with `Z`).
+  Without it, missed detections on real data are reported as **unknown**, never as zero.
+
+Output: `real_eval.json` (with `"data_kind": "real"`) and `real_eval.md`. Simulator evaluation output carries
+`"data_kind": "simulator"`.
+
 ### Simulator replay (SIM→LIVE regression)
 ```fish
 .venv/bin/python -m rtr_sim generate --out data/sim --seed 7
