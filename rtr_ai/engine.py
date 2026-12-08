@@ -89,7 +89,7 @@ class Engine:
             "new_cell": nov,
             "identity": D.identity(r, prof, self._phys_owner(r)),
             "spatial": D.spatial(r, prof),
-            "mobility": D.mobility(r, prof),
+            "mobility": D.mobility(r, prof, young=prof is None or prof.first_t - self.t0 >= 600),
             "downgrade": D.downgrade(r, dev, others),
             "neighbours": D.neighbours(r, prof),
             "signal": D.signal(r, prof),
@@ -146,6 +146,9 @@ class Engine:
                 inc, change = self.incidents.observe(r, score, kind, sub)
                 if change is not None and (a.change is None or change in ("opened", "escalated")):
                     a.incident, a.change = inc.to_dict(), change
+        prof = self.cells.get(r.cell)
+        if prof is not None and ev["mobility"].available and ev["mobility"].score > 0:
+            prof.mob_fires.append(r.t)                # recorded after scoring: later reports see it (causal)
         if self.cfg.ml_enabled and rule_risk < self.cfg.ml_train_max_risk and integrity < 0.3:
             self.iforest.offer(x)
         self._update(r)
@@ -170,6 +173,7 @@ class Engine:
             dev = self.devs[r.device] = DeviceState()
         if dev.last_t is not None and r.t > dev.last_t:
             dev.intervals.append(r.t - dev.last_t)
+        dev.gsm_run = dev.gsm_run + 1 if r.technology == "GSM" else 0
         dev.last_tech, dev.last_cell, dev.last_t = r.technology, r.cell, r.t
         if r.rsrp is not None:
             dev.last_levels.append((r.rsrp, r.rsrq, r.snr))

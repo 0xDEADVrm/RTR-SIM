@@ -87,6 +87,7 @@ class CellProfile:
         self.recent: deque = deque()                 # (t, x, y, device) within RECENT_S
         self.nb_pci = Counter()
         self.nb_reports = 0
+        self.mob_fires: deque = deque(maxlen=32)     # times the mobility detector fired for this cell (persistence)
 
     def dominant(self, c: Counter):
         if not c:
@@ -138,6 +139,7 @@ class DeviceState:
     intervals: deque = field(default_factory=lambda: deque(maxlen=10))
     last_pci: tuple | None = None                     # (cell, pci) of the previous report
     pci_flips: deque = field(default_factory=lambda: deque(maxlen=8))   # times the PCI of the SAME cell changed
+    gsm_run: int = 0                                  # consecutive reports served by 2G (sustained-capture signal)
 
 
 class AreaWindow:

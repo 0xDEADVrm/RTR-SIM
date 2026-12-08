@@ -88,6 +88,22 @@ def test_generic_csv_parser():
     assert bad[0][0] == -1 and "missing mapped columns" in bad[0][1]
 
 
+def test_shipped_scanner_capture_mapping_parses_and_marks_observer():
+    """The external-capture path: a licensed receive-only scanner CSV ingested through the operator-file adapter,
+    carrying an honest 'independent observer, not ground truth' trust note (configs/live/scanner_capture_example.json)."""
+    import pathlib
+    m = ColumnMapping.load(pathlib.Path(__file__).resolve().parents[2] / "configs/live/scanner_capture_example.json")
+    # LTE/NR rows carry the area code in `tac`, GSM rows in `lac` (the contract rejects a GSM row with a TAC)
+    csv = ("utc_time,receiver_id,rat,mcc,mnc,cell_id,pci,tac,lac,earfcn,arfcn,nrarfcn,rsrp,rsrq,sinr,rssi,lat,lon,pos_acc_m\n"
+           "2026-12-01T10:00:00Z,SCANNER-1,LTE,404,45,123456,210,12345,,1650,,,-95,-11,8,,13.0830,80.2710,5\n"
+           "2026-12-01T10:00:10Z,SCANNER-1,GSM,404,45,200,,,100,,60,,,,,-62,13.0831,80.2711,5\n")
+    recs = [r for _, r in GenericCSVParser(m).parse(csv.encode(), source_id="scan", batch_id="b") if not isinstance(r, str)]
+    assert len(recs) == 2
+    assert "independent observer" in recs[0].provenance.trust_note and "not operator ground truth" in recs[0].provenance.trust_note.lower()
+    assert recs[0].radio.technology == "LTE" and recs[0].radio.tac == 12345 and recs[0].measurements.rsrp_dbm == -95
+    assert recs[1].radio.technology == "GSM" and recs[1].radio.lac == 100 and recs[1].measurements.rssi_dbm == -62
+
+
 def test_measurement_file_endpoint(env):
     import json
     mp = env.settings.db_path.parent / "mappings"

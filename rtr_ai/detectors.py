@@ -45,11 +45,11 @@ def reference(r: Report, ref, nov: Evidence | None = None) -> Evidence:
         return NA("no reference data for this operator")
     hit = ref.get(*r.cell)
     if hit is None:
-        # Crowd reference data is incomplete: absence alone is weak. It is strong only for a cell that ALSO appeared
-        # recently in an area whose coverage this deployment already knows.
-        fresh = nov is not None and nov.available and nov.score > 0
-        return Evidence(0.6 if fresh else 0.15, True, "cell is not in the reference data for this operator"
-                        + (" and appeared only recently in this area" if fresh else ""))
+        # Absence from crowd reference data is weak on its own: OpenCellID is incomplete, and a legitimate new site is
+        # absent too. The "new cell in an established area" signal lives in the novelty detector; keeping it there and
+        # NOT restacking it here avoids double-counting the same fact (uncatalogued) into a false alarm on every
+        # legitimate new or uncatalogued cell. A real attack trips an independent detector (clone, downgrade, mobility).
+        return Evidence(0.15, True, "cell is not in the reference data for this operator (crowd data is incomplete)")
     s, why = 0.0, []
     if hit.recent_only:
         s, why = 0.4, ["reference entry was added only recently (crowd entries are easy to plant)"]
@@ -117,26 +117,50 @@ def spatial(r: Report, prof: CellProfile | None) -> Evidence:
     return Evidence(_clip((z - 2.5) / 2.5), True, f"report {d:.0f} m from where this cell is usually seen ({z:.1f}x its spread)" if z > 2.5 else "")
 
 
-def mobility(r: Report, prof: CellProfile | None) -> Evidence:
-    """A fixed cell is observed around one place; a cell on wheels is observed around a place that moves. Compares
-    where the cell was observed in the oldest and newest 3 minutes of the last 15, using several devices."""
-    if prof is None or len(prof.recent) < 10:
+def _centroid_spread(pts):
+    x, y = np.array([p[1] for p in pts]), np.array([p[2] for p in pts])
+    cx, cy = float(x.mean()), float(y.mean())
+    return cx, cy, float(np.sqrt(np.mean((x - cx) ** 2 + (y - cy) ** 2)))
+
+
+def mobility(r: Report, prof: CellProfile | None, young: bool = True) -> Evidence:
+    """A fixed cell is observed around one place; a cell on wheels is observed around a place that keeps moving.
+
+    Splits the recent located reports (up to 15 min, at least 2.5 min) into three equal windows (old / middle / new).
+    The cell counts as moving when the observation centroid travels far compared with how spread out the observing
+    devices are WITHIN each window, and keeps going the same way (old -> middle -> new). The cell's all-time spread is
+    not the scale: for a moving cell that spread already contains the motion, which hid it. A vehicle at 6-12 m/s
+    covers 1-2 km in 3 minutes, so short windows are enough."""
+    if prof is None or len(prof.recent) < 8:
         return NA("not enough located history")
     rec = prof.recent
-    if rec[-1][0] - rec[0][0] < 360:
-        return NA("located history shorter than 6 min")
     t0, t1 = rec[0][0], rec[-1][0]
-    old = [p for p in rec if p[0] <= t0 + 180]
-    new = [p for p in rec if p[0] >= t1 - 180]
-    if len(old) < 3 or len(new) < 3 or len({p[3] for p in old}) < 2 or len({p[3] for p in new}) < 2:
-        return NA("too few devices at the ends of the window")
-    ox, oy = np.mean([p[1] for p in old]), np.mean([p[2] for p in old])
-    nx, ny = np.mean([p[1] for p in new]), np.mean([p[2] for p in new])
-    shift = math.hypot(nx - ox, ny - oy)
-    spread = max(prof.spread_m(), 300.0)
-    s = _clip((shift / (2.5 * spread)) - 1.0)
-    return Evidence(s, True, f"the area where this cell is observed moved {shift:.0f} m in {(t1 - t0) / 60:.0f} min "
-                             f"(usual spread {spread:.0f} m)" if s > 0 else "")
+    if t1 - t0 < 150:
+        return NA("located history shorter than 2.5 min")
+    third = (t1 - t0) / 3
+    wins = [[p for p in rec if t0 + i * third <= p[0] <= t0 + (i + 1) * third] for i in range(3)]
+    if any(len(w) < 2 for w in wins) or len({p[3] for p in rec}) < 3:
+        return NA("too few reports per window or too few devices")
+    (ax, ay, sa), (bx, by, sb), (cx, cy, sc) = (_centroid_spread(w) for w in wins)
+    total = math.hypot(cx - ax, cy - ay)
+    local = max((sa + sb + sc) / 3, 250.0)
+    v1, v2 = (bx - ax, by - ay), (cx - bx, cy - by)
+    n1, n2 = math.hypot(*v1), math.hypot(*v2)
+    steady = n1 > 0 and n2 > 0 and (v1[0] * v2[0] + v1[1] * v2[1]) / (n1 * n2) > 0.3   # same general direction
+    if not steady:
+        return Evidence(0.0, True)
+    # Calibrated on TRAINING seeds only (normal cells: 0.3% of judged reports reach ratio 1.75, 0.17% reach 2.0;
+    # mobile rogues: 42% and 9%). A cell that appeared during the deployment and then moves is the threat: its score
+    # starts at ratio 1.25 and is full at 2.0. A cell known since the deployment started almost never relocates, so
+    # it needs far stronger evidence (starts at 2.0, full at 3.0) to keep short-window noise from becoming alerts.
+    ratio = total / local
+    s = _clip((ratio - 1.25) / 0.75) if young else _clip((ratio - 2.0) / 1.0)
+    # Persistence: a moving cell keeps moving; a noisy window does not. Until mobility has fired for this cell at
+    # least twice in the last 3 minutes, its score counts half.
+    if s > 0 and sum(1 for t in prof.mob_fires if r.t - t <= 180) < 2:
+        s *= 0.5
+    return Evidence(s, True, f"the area where this cell is observed moved {total:.0f} m in {(t1 - t0) / 60:.0f} min, "
+                             f"steadily in one direction (devices within each window spread {local:.0f} m)" if s > 0 else "")
 
 
 def downgrade(r: Report, dev: DeviceState | None, others: dict[str, str]) -> Evidence:
@@ -155,6 +179,11 @@ def downgrade(r: Report, dev: DeviceState | None, others: dict[str, str]) -> Evi
     if r.rsrp is not None and r.rsrp >= -70 and (transition or context):
         s += 0.2
         why.append(f"unusually strong 2G signal ({r.rsrp:.0f} dBm)")
+    if dev is not None and dev.gsm_run >= 2 and context:
+        # A real capture holds the device on 2G; a momentary reselection does not. Sustained 2G while nearby devices
+        # keep 4G/5G raises confidence beyond the one-off drop.
+        s += 0.15
+        why.append(f"held on 2G for {dev.gsm_run + 1} consecutive reports while the area stays on 4G/5G")
     return Evidence(_clip(s), True, "; ".join(why))
 
 

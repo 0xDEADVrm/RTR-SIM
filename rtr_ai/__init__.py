@@ -6,4 +6,4 @@ measurement). It sees reports only: never labels, never ground truth.
 Outputs are risk assessments with evidence. Without RF hardware nothing here can prove that a physical transmitter is
 malicious; benign causes (new sites, maintenance, coverage problems, device quirks) can produce the same evidence.
 """
-__version__ = "0.1.0"
+__version__ = "0.2.0"
