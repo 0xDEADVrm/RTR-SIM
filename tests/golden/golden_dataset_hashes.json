@@ -1,0 +1,9 @@
+[
+ {
+  "numpy": "2.5.4",
+  "pandas": "3.0.6",
+  "python": "3.12.3",
+  "small_cfg_dataset_hash": "a7ed7bdfa173e7a85a130a04a3fb476ef2253de0a701f58a59085df5b39b5205",
+  "small_cfg_config_hash": "3a0f903c0a803fc3"
+ }
+]

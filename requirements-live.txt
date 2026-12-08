@@ -1,0 +1,6 @@
+# RTR-LIVE (real-measurement ingestion). Install into the existing .venv:
+#   .venv/bin/python -m pip install -r requirements.txt -r requirements-live.txt
+fastapi>=0.110
+uvicorn[standard]>=0.29
+httpx>=0.27
+cryptography>=42

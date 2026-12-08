@@ -4,6 +4,7 @@ from __future__ import annotations
 import numpy as np
 
 from .config import PropagationConfig, SimConfig
+from . import uma
 from .network import Network
 
 SENTINEL = -250.0          # "not receivable" (inactive cell)
@@ -23,7 +24,10 @@ def pathloss_db(d_m: np.ndarray, f_mhz: np.ndarray, p: PropagationConfig) -> np.
         low = 69.55 + 26.16 * lf - 13.82 * np.log10(hb) - a_hm + slope * np.log10(d / 1000.0)
         high = 46.3 + 33.9 * lf - 13.82 * np.log10(hb) - a_hm + slope * np.log10(d / 1000.0) + 3.0
         return np.where(f_mhz < 1500, low, high)
-    # 3GPP TR 38.901 UMa (simplified): expected PL over the LOS/NLOS mixture
+    if p.uma_los_equation == "tr38901_two_slope":      # TR 38.901 Table 7.4.1-1 (see rtr_sim/uma.py)
+        return uma.expected_pathloss_db(d, f_mhz, p.bs_height_m, p.ut_height_m)
+    # LEGACY (v0.2 default, kept bit-identical): simplified UMa, single-slope LOS (PL1 at all distances)
+    # expected PL over the LOS/NLOS mixture. Deviates from TR 38.901 beyond the breakpoint d'BP.
     d3 = np.sqrt(d ** 2 + (p.bs_height_m - p.ut_height_m) ** 2)
     fc = f_mhz / 1000.0
     los = 28.0 + 22 * np.log10(d3) + 20 * np.log10(fc)

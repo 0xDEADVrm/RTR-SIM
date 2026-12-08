@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Literal
 
+import numpy as np
 from pydantic import BaseModel, Field, model_validator
 
 ScenarioKind = Literal[
@@ -42,6 +43,51 @@ PRESETS = {
 }
 
 
+# Fields introduced after v0.2 and their defaults (excluded from config_hash while at the default).
+_POST_V02_DEFAULTS = {"": {"config_schema_version": 2, "schedule": "fixed", "events_per_kind": 1, "schedule_min_gap_s": 0.0,
+                          "sybil_stealth_level": 0, "rogue_tac_mode": "legacy_max_plus_7", "label_policy": "legacy_geometric"},
+                      "propagation": {"uma_los_equation": "legacy_single_slope"}}
+
+
+SCHEDULE_STREAM_INDEX = 10     # position of the appended "schedule" stream in generator.STREAMS (append-only)
+
+
+def randomized_schedule(seed: int, duration_s: int, interval_s: int, events_per_kind: int = 1,
+                        min_gap_s: float = 0.0) -> list["ScenarioSpec"]:
+    """Seeded, shuffled, non-overlapping event schedule (opt-in). Removes the fixed time-of-run label proxy.
+
+    Kinds come from the `standard` preset, repeated `events_per_kind` times and shuffled; durations are the preset
+    fractions x U(0.7, 1.3), scaled down so events fill at most 80% of the usable run; gaps are a seeded Dirichlet split
+    of the slack, each at least `min_gap_s` (set it above an EP-T embargo). A clean margin of max(120 s, 5%) is kept at
+    both ends. RNG: SeedSequence(seed, spawn_key=(SCHEDULE_STREAM_INDEX,)), independent of all simulation streams.
+    """
+    rng = np.random.default_rng(np.random.SeedSequence(entropy=seed, spawn_key=(SCHEDULE_STREAM_INDEX,)))
+    base = {k: d for k, _, d in PRESETS["standard"]}
+    kinds = [k for k, _, _ in PRESETS["standard"]] * events_per_kind
+    kinds = [kinds[i] for i in rng.permutation(len(kinds))]
+    durs = np.array([base[k] * duration_s * rng.uniform(0.7, 1.3) for k in kinds])
+    margin = max(120.0, 0.05 * duration_s)
+    usable = duration_s - 2 * margin
+    n_gaps = len(kinds) + 1
+    budget = min(0.8 * usable, usable - n_gaps * min_gap_s)
+    if budget <= 0:
+        raise ValueError(f"duration_s={duration_s} cannot fit {len(kinds)} events with min_gap_s={min_gap_s}")
+    if durs.sum() > budget:
+        durs *= budget / durs.sum()
+    if durs.min() < interval_s * 6:
+        raise ValueError(f"duration_s={duration_s} is too short for {len(kinds)} events (shortest would be "
+                         f"{durs.min():.0f}s < {interval_s * 6}s); increase duration or reduce events_per_kind")
+    durs = np.floor(durs).astype(int)
+    slack = usable - durs.sum()
+    floor_gap = max(min_gap_s, 0.25 * slack / n_gaps)
+    gaps = floor_gap + rng.dirichlet(np.ones(n_gaps)) * max(slack - n_gaps * floor_gap, 0.0)
+    t, out = margin + gaps[0], []
+    for k, d, g in zip(kinds, durs, gaps[1:]):
+        out.append(ScenarioSpec(kind=k, start_s=int(t), duration_s=int(d)))
+        t += d + g
+    return out
+
+
 class ScenarioSpec(BaseModel):
     kind: ScenarioKind
     start_s: int = Field(ge=0)
@@ -63,6 +109,19 @@ class PropagationConfig(BaseModel):
     fading_rho_static: float = Field(0.85, ge=0, lt=1)
     sector_beamwidth_deg: float = 65.0
     sector_max_atten_db: float = 25.0
+    # UMa LOS equation: "legacy_single_slope" = v0.2 behaviour (default, unchanged output);
+    # "tr38901_two_slope" = TR 38.901 Table 7.4.1-1 with breakpoint (hUT <= 13 m only).
+    uma_los_equation: Literal["legacy_single_slope", "tr38901_two_slope"] = "legacy_single_slope"
+
+    @model_validator(mode="after")
+    def _uma_supported(self):
+        if self.uma_los_equation == "tr38901_two_slope" and self.model == "uma_3gpp":
+            if not (1.0 < self.ut_height_m <= 13.0):
+                raise ValueError("tr38901_two_slope supports 1 m < ut_height_m <= 13 m "
+                                 "(stochastic effective environment height for taller UTs is not implemented)")
+            if not self.bs_height_m > 1.0:
+                raise ValueError("bs_height_m must exceed the effective environment height (1 m)")
+        return self
 
 
 class NetworkConfig(BaseModel):
@@ -101,13 +160,26 @@ class SimConfig(BaseModel):
     mnc: str = "45"
     report_dropout: float = Field(0.02, ge=0, le=0.5)
     preset: Literal["standard", "stress"] = "standard"
+    # ---- v0.4 opt-in realism options (defaults reproduce earlier output bit for bit) ----
+    schedule: Literal["fixed", "randomized"] = "fixed"          # randomized: seeded shuffled event schedule
+    events_per_kind: int = Field(1, ge=1, le=8)                 # > 1 requires schedule="randomized"
+    schedule_min_gap_s: float = Field(0.0, ge=0)                # minimum spacing of randomized events
+    sybil_stealth_level: Literal[0, 1, 2] = 0                   # 0 legacy (artifact-prone); 1 realistic; 2 weaker coordination
+    rogue_tac_mode: Literal["legacy_max_plus_7", "random_unused"] = "legacy_max_plus_7"
+    label_policy: Literal["legacy_geometric", "evidence_strict"] = "legacy_geometric"
     propagation: PropagationConfig = Field(default_factory=PropagationConfig)
     network: NetworkConfig = Field(default_factory=NetworkConfig)
     mobility: MobilityConfig = Field(default_factory=MobilityConfig)
     scenarios: list[ScenarioSpec] | None = None
+    config_schema_version: int = 2
 
     @model_validator(mode="after")
     def _fill_scenarios(self):
+        if self.events_per_kind > 1 and self.schedule != "randomized":
+            raise ValueError("events_per_kind > 1 requires schedule='randomized'")
+        if self.scenarios is None and self.schedule == "randomized":
+            self.scenarios = randomized_schedule(self.seed, self.duration_s, self.interval_s, self.events_per_kind,
+                                                 self.schedule_min_gap_s)
         if self.scenarios is None:
             self.scenarios = [
                 ScenarioSpec(kind=k, start_s=int(self.duration_s * s),
@@ -124,7 +196,15 @@ class SimConfig(BaseModel):
         return self.duration_s // self.interval_s
 
     def config_hash(self) -> str:
-        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()[:16]
+        """Stable config fingerprint. Fields added after v0.2 are omitted while at their default value, so
+        hashes of v0.2-era configs are unchanged (test-pinned); setting such a field changes the hash."""
+        d = json.loads(self.model_dump_json())
+        for section, fields in _POST_V02_DEFAULTS.items():
+            target = d if section == "" else d.get(section, {})
+            for key, default in fields.items():
+                if target.get(key) == default:
+                    target.pop(key, None)
+        return hashlib.sha256(json.dumps(d, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()[:16]
 
     @classmethod
     def from_json(cls, path: str | Path) -> "SimConfig":

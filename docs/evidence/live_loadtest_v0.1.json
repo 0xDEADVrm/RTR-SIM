@@ -1,0 +1,132 @@
+{
+ "what": "RTR-LIVE ingest load test: 1000 enrolled devices, each sending 3 signed gzip batches of 6 termux-format reports",
+ "environment": {
+  "cpus": 2,
+  "python": "3.13.18",
+  "server": "single uvicorn process, SQLite WAL",
+  "note": "load generator ran on the SAME 2-vCPU machine as the server; dedicated hardware will differ"
+ },
+ "acceptance_target": "p99 < 50 ms with 1000 UE streams",
+ "runs": {
+  "realistic_30s_cadence": {
+   "streams": 1000,
+   "batch_interval_s": 30.0,
+   "offered_requests_per_s": 33.3,
+   "requests": 3000,
+   "items_per_request": 6,
+   "errors": {},
+   "wall_s": 119.99,
+   "requests_per_s": 25.0,
+   "latency_ms": {
+    "p50": 3.97,
+    "p95": 9.55,
+    "p99": 16.34,
+    "max": 24.66,
+    "mean": 4.68
+   }
+  },
+  "10s_cadence": {
+   "streams": 1000,
+   "batch_interval_s": 10.0,
+   "offered_requests_per_s": 100.0,
+   "requests": 3000,
+   "items_per_request": 6,
+   "errors": {},
+   "wall_s": 40.01,
+   "requests_per_s": 75.0,
+   "latency_ms": {
+    "p50": 3.68,
+    "p95": 12.19,
+    "p99": 18.08,
+    "max": 71.19,
+    "mean": 5.01
+   }
+  },
+  "5s_cadence": {
+   "streams": 1000,
+   "batch_interval_s": 5.0,
+   "offered_requests_per_s": 200.0,
+   "requests": 3000,
+   "items_per_request": 6,
+   "errors": {},
+   "wall_s": 20.09,
+   "requests_per_s": 149.4,
+   "latency_ms": {
+    "p50": 4.9,
+    "p95": 19.62,
+    "p99": 30.34,
+    "max": 72.73,
+    "mean": 6.93
+   }
+  },
+  "2s_cadence_overload": {
+   "streams": 1000,
+   "batch_interval_s": 2.0,
+   "offered_requests_per_s": 500.0,
+   "requests": 2998,
+   "items_per_request": 6,
+   "errors": {
+    "ReadError": 2
+   },
+   "wall_s": 28.5,
+   "requests_per_s": 105.2,
+   "latency_ms": {
+    "p50": 2556.07,
+    "p95": 12829.13,
+    "p99": 16026.62,
+    "max": 20363.82,
+    "mean": 4072.93
+   }
+  },
+  "5s_cadence_uvloop_httptools": {
+   "streams": 1000,
+   "batch_interval_s": 5.0,
+   "offered_requests_per_s": 200.0,
+   "requests": 3000,
+   "items_per_request": 6,
+   "errors": {},
+   "wall_s": 20.02,
+   "requests_per_s": 149.8,
+   "latency_ms": {
+    "p50": 3.59,
+    "p95": 15.85,
+    "p99": 27.54,
+    "max": 45.37,
+    "mean": 5.76
+   }
+  },
+  "2s_cadence_overload_uvloop_httptools": {
+   "streams": 1000,
+   "batch_interval_s": 2.0,
+   "offered_requests_per_s": 500.0,
+   "requests": 3000,
+   "items_per_request": 6,
+   "errors": {},
+   "wall_s": 21.45,
+   "requests_per_s": 139.9,
+   "latency_ms": {
+    "p50": 1015.75,
+    "p95": 10739.72,
+    "p99": 12774.81,
+    "max": 15179.49,
+    "mean": 3091.15
+   }
+  },
+  "first_attempt_1s_cadence_client_signing_inline": {
+   "streams": 1000,
+   "requests": 3000,
+   "items_per_request": 6,
+   "errors": {},
+   "wall_s": 30.52,
+   "requests_per_s": 98.3,
+   "latency_ms": {
+    "p50": 4515.56,
+    "p95": 19919.85,
+    "p99": 24313.08,
+    "max": 26842.46,
+    "mean": 6473.68
+   }
+  }
+ },
+ "conclusion": "Target met at realistic and 3x-realistic cadence (p99 16-30 ms, 0 errors). Saturation ~140-150 req/s (~900 reports/s) on this hardware; beyond that latency grows by queueing. Scale-out needs PostgreSQL + a shared rate-limit/stream store (not implemented)."
+}

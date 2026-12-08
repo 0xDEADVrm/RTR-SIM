@@ -169,7 +169,14 @@ def build_events(cfg: SimConfig, net: Network, fleet: Fleet, rng) -> list[Event]
             ta, xa, ya = road_route(rng, cfg.mobility.road_spacing_m, R, speed, int(spec.duration_s),
                                     cfg.mobility.vehicle_turn_prob, cfg.mobility.intersection_dwell_prob)
             ta = ta + s
-            tac = int(rng.choice(legit_tacs)) if rng.random() < 0.7 else int(max(legit_tacs) + 7)
+            if rng.random() < 0.7:
+                tac = int(rng.choice(legit_tacs))
+            elif cfg.rogue_tac_mode == "random_unused":         # unknown to the baseline, but not a fixed constant
+                tac = int(rng.integers(1000, 65000))
+                while tac in legit_tacs:
+                    tac = int(rng.integers(1000, 65000))
+            else:
+                tac = int(max(legit_tacs) + 7)                  # legacy default (identical constant in every seed)
             cid = net.add(rat=LTE, x=float(xa[0]), y=float(ya[0]), omni=True, eirp=P("eirp", float(26 + rng.uniform(0, 4))),
                           area=tac, cell_id=(net.new_enb(rng) << 8) | int(rng.integers(0, 3)),
                           phys_id=int(rng.integers(0, 504)), channel=int(rng.choice(legit_ch)),
