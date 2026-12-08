@@ -1,4 +1,4 @@
-# RTR-LIVE: real-measurement ingestion (v0.1.0)
+# RTR-LIVE: real-measurement ingestion (v0.1.0, contracts 1.1.0)
 
 RTR-LIVE takes cellular measurements from real Android phones (and authorised operator files), checks and normalises
 them into the shared `measurement_v1` contract, stores them with full provenance, and shows them live on a map.
@@ -121,6 +121,45 @@ Expected columns: `utc_time` (e.g. `2026-12-01T10:00:00Z`), `receiver_id`, `rat`
 `lon`, `pos_acc_m`. Leave a column empty when it does not apply; a GSM row with a TAC is rejected by the contract.
 Rename the right-hand side of the mapping to match your equipment's export. Only capture where you are authorised to.
 
+Rows imported through any scanner mapping are tagged `observer_type="external_scanner"` (phones are `ue`, operator
+files `operator`). The tag is evaluation/provenance metadata: it is shown on the map, but the engine treats scanner
+rows like any other report.
+
+**Scanner presets** (both only *read* CSV files; RTR never opens a serial port or sends a command to any device):
+
+| Preset | For | Verify before trusting |
+|---|---|---|
+| `scanner_quectel_qeng.json` | a CSV your own logger wrote from a Quectel module's engineering-mode "servingcell" responses (LTE and WCDMA rows) | `cellID` and `LAC` are hexadecimal in Quectel's documentation; the preset also treats `TAC` as hex, which is **not confirmed**: check one row against a known cell and remove `tac` from `hex_columns` if your module prints decimals. SINR is mapped as dB (Quectel forum); some firmware prints a raw 0–250 value, for which the preset's comment gives the `scale` line to add. Out-of-range values are rejected with a reason, never kept. |
+| `scanner_sdr_cell_scan.json` | receive-only SDR cell scanners that decode broadcast MIB/SIB1 | SDR tools print different formats; convert to the preset's neutral columns. Rows without a cell id are rejected (the contract requires one). |
+
+Mappings gained two optional keys: `hex_columns` (decode these columns from hexadecimal; bad values are dropped with
+reason `not_hex`) and `scale` (`{"field": {"mul": m, "add": a}}`, applied before range checks).
+
+### 3G (UMTS/WCDMA)
+`measurement_v1` (contracts 1.1.0, additive) now carries UMTS: `psc` (0–511), `uarfcn`, `rscp_dbm` (−120 to −24) and
+`ecno_db` (−24 to 1), with `lac` (a UMTS row with a TAC, PCI or EARFCN is rejected). The Termux adapter and the
+operator-file path normalise WCDMA rows instead of dropping them. RTR-AI scores them (PSC in place of PCI, UARFCN in
+place of the channel, RSCP/EcNo in place of RSRP/RSRQ) and the downgrade detector understands NR→LTE→UMTS→GSM chains.
+The simulator does not model UMTS, so UMTS detection is unit-tested only, not measured. Existing 1.0.0 payloads are
+accepted unchanged; existing databases gain the new columns automatically on first open.
+
+### Cell-database fallback position (off by default)
+`RTR_LIVE_CELL_DB_FALLBACK=1`: when a report has no GPS fix but its cell is in the imported reference data, the report
+gets the reference position, `location_source="cell_database"`, the reference range as its accuracy (at least 100 m)
+and `missing_reasons.location="cell_database_fallback"`. It is still counted as "location missing". Such positions are
+**never** used by the mobility and spatial detectors, never move observed-cell centroids and are left out of KML; they
+only let the map show roughly where an unlocated report came from. Default behaviour is unchanged.
+
+### KML export (Google Earth and other GIS tools)
+```fish
+.venv/bin/python -m rtr_live export-kml --out data/rtr.kml                              # phones + operator/scanner files
+.venv/bin/python -m rtr_live export-kml --out data/rtr.kml --alerts open --source-types android_ue
+```
+Folders: **Estimated transmitters** (RTR-AI emitter fits that passed the publish rule, with fit RMSE and uncertainty),
+**Observed cells** (mean position of the observing devices plus a circle of their RMS spread, labelled "NOT an antenna
+sector"), **Alerts** (position = mean of the reporting phones) and **Mobile-rogue tracks**. Cell-database fallback
+positions are excluded.
+
 ### Real-data evaluation (kept separate from simulator results)
 ```fish
 .venv/bin/python -m rtr_live eval-real --out data/live_eval                                   # alert precision only
@@ -159,7 +198,7 @@ Pick "Simulator replay" on the map to watch it. Replayed rows are `source_type=s
 | POST | `/ingest/ue` | `ue` key + Ed25519 signature | batches: `termux_cellinfo_v1` or `measurement_v1` |
 | POST | `/ingest/measurement-file?mapping=NAME` | `file` key | CSV body, `X-RTR-Batch-Id` header (idempotency) |
 | GET | `/observations/recent` | `read` | latest rows (`since_key`, `source_type`) |
-| GET | `/cells.geojson` | `read` | observed cells (mean device position, not tower position); `bbox=` adds reference cells |
+| GET | `/cells.geojson` | `read` | observed cells (mean device position, not tower position); with RTR-AI on, also `estimated_emitter` points and `emitter_link` lines (centroid → estimate) carrying `est_tx_lat`, `est_tx_lon`, `fit_rmse_m`, `pos_sigma_m`, `n_points`, `n_ta`; `bbox=` adds reference cells |
 | GET | `/stream/observations` | `read` (`?key=`) | Server-Sent Events, one event per stored report |
 | GET | `/provenance/{batch_id}` | `read` | batch hash, source, device, collector, clock skew, dead letters |
 | GET | `/metrics` | `read` | Prometheus text: counts, counters, ingest latency quantiles |
@@ -227,7 +266,11 @@ Skew is measured from the batch's send time, not from report times, so a backlog
 * **MNC leading zeros.** If Termux reports MNC as a number, "045" and "45" are indistinguishable; such rows carry
   `missing_reasons.mnc = from_integer_leading_zeros_ambiguous`.
 * **Neighbour detail.** Many phones report neighbours with PCI/EARFCN/RSRP only; CID/TAC are usually unavailable (stored as NULL with a reason).
-* **3G (WCDMA) and CDMA** cells are outside `measurement_v1` and are dropped (counted in adapter notes).
+* **3G (WCDMA)** is accepted since contracts 1.1.0; check that your phone's Termux output gives `psc`/`uarfcn`/`rscp`
+  (`inspect-termux` lists unmapped keys). **CDMA** cells are still outside `measurement_v1` and are dropped (counted
+  in adapter notes).
+* **Scanner exports.** The Quectel preset's TAC base and SINR scale are not confirmed for every module/firmware
+  (see the presets table). Verify one known cell before relying on scanner data.
 
 ## 7. Measured capacity (evidence: `docs/evidence/live_loadtest_v0.1.json`)
 1,000 enrolled devices, 3 signed gzip batches of 6 reports each, single uvicorn process with SQLite, **load generator on

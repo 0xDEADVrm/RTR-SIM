@@ -19,7 +19,8 @@ def test_dual_registration_nsa_and_neighbours():
     lte, nrr = res.records
     assert lte.radio.technology == "LTE" and nrr.radio.technology == "NR"
     assert nrr.radio.mnc == "045" and nrr.radio.cell_id == 68719476700 and nrr.measurements.ss_rsrp_dbm == -98
-    assert {n.technology for n in lte.neighbours} == {"LTE", "GSM"}                    # WCDMA is outside the contract
+    assert {n.technology for n in lte.neighbours} == {"LTE", "GSM", "UMTS"}           # 3G kept since contracts 1.1.0
+    assert [n.psc for n in lte.neighbours if n.technology == "UMTS"] == [10]
     assert lte.radio.mnc == "45" and lte.collection.missing_reasons["mnc"] == "from_integer_leading_zeros_ambiguous"
     assert lte.observation_id != nrr.observation_id
     assert parse(copy.deepcopy(item)).records[0].observation_id == lte.observation_id     # same report -> same id
@@ -74,3 +75,22 @@ def test_sentinels_exact_for_36bit_nci():
     assert clean(2 ** 36 - 2, 0, 2 ** 36 - 1, "nci", {}) == 2 ** 36 - 2
     assert clean(2147483647, -144, -44, "rsrp", {}) is None
     assert clean(float("nan"), -144, -44, "rsrp", {}) is None and clean(True, 0, 9, "x", {}) is None
+
+
+def test_umts_serving_cell_is_normalised_not_dropped():
+    """A 3G-only phone used to produce no record at all. It now yields a UMTS record with LAC (never TAC), PSC, UARFCN,
+    RSCP and Ec/No; the location provider is recorded as location_source."""
+    it = termux_item(0)
+    it["cellinfo"] = [{"type": "wcdma", "registered": True, "mcc": "404", "mnc": "45", "lac": 1234, "cid": 26843545,
+                       "psc": 301, "uarfcn": 10700, "dbm": -85, "ecno": -9}]
+    it["location"]["provider"] = "gps"
+    res = parse(it)
+    assert res.errors == [] and len(res.records) == 1
+    r = res.records[0]
+    assert (r.radio.technology, r.radio.lac, r.radio.tac, r.radio.psc, r.radio.uarfcn) == ("UMTS", 1234, None, 301, 10700)
+    assert r.measurements.rscp_dbm == -85 and r.collection.missing_reasons["rscp_dbm"] == "from_dbm"
+    assert r.measurements.ecno_db == -9 and r.location.location_source == "gps"
+    assert r.provenance.observer_type == "ue"
+    bad = parse({**it, "cellinfo": [{**it["cellinfo"][0], "psc": 900, "ecno": 5}]}).records[0]
+    assert bad.radio.psc is None and bad.measurements.ecno_db is None                  # out of range -> None + reason
+    assert bad.collection.missing_reasons["psc"].startswith("out_of_range")

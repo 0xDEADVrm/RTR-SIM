@@ -199,7 +199,9 @@ def test_read_endpoints_require_read_scope_and_hide_simulator(env):
 
 def test_public_endpoints(env):
     assert env.client.get("/health").json()["status"] == "ok"
-    assert env.client.get("/schema").json()["x-contracts-version"] == "1.0.0"
+    from rtr_contracts import CONTRACTS_VERSION
+    v = env.client.get("/schema").json()["x-contracts-version"]
+    assert v == CONTRACTS_VERSION and v.split(".")[0] == "1"          # additive changes only: major stays 1
     html = env.client.get("/map").text
     assert "/static/vendor/maplibre-gl-4.7.1/maplibre-gl.js" in html and "unpkg" not in html and "cdn" not in html.lower()
     js = env.client.get("/static/vendor/maplibre-gl-4.7.1/maplibre-gl.js")

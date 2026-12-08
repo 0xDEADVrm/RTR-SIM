@@ -133,7 +133,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         rows = store.query(
             f"SELECT record_key, device_id, technology, mcc, mnc, cell_id, pci, tac, rsrp_dbm, rsrq_db, rssi_dbm, ss_rsrp_dbm, "
             f"latitude, longitude, accuracy_m, timestamp_utc, ingest_epoch_ms, source_type, ref_known, ref_confidence, "
-            f"dist_to_ref_m, quarantined, n_neighbours, clock_quality"
+            f"dist_to_ref_m, quarantined, n_neighbours, clock_quality, location_source, observer_type, psc, rscp_dbm"
             + (", (SELECT MAX(s.risk, s.integrity) FROM ai_scores s WHERE s.record_key=observations.record_key) ai_risk"
                if ai is not None else "") +
             f" FROM observations WHERE record_key > ? AND source_type IN "
@@ -146,14 +146,32 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         _read(request, key)
         st = _sources(source_type)
         feats = []
+        emitters = {}
+        if ai is not None:
+            for e in store.query("SELECT * FROM ai_cells"):
+                emitters[(e["technology"], e["mcc"], e["mnc"], e["cell_id"])] = dict(e)
         for r in store.query(
                 f"SELECT technology, mcc, mnc, cell_id, COUNT(*) n, COUNT(DISTINCT device_id) devices, AVG(latitude) lat, "
                 f"AVG(longitude) lon, MAX(ingest_epoch_ms) last_ms, SUM(quarantined) quarantined, MAX(ref_known) ref_known, "
-                f"MAX(ref_confidence) ref_conf, AVG(rsrp_dbm) rsrp FROM observations WHERE latitude IS NOT NULL AND source_type IN "
+                f"MAX(ref_confidence) ref_conf, AVG(rsrp_dbm) rsrp FROM observations WHERE latitude IS NOT NULL "
+                f"AND COALESCE(location_source, '') != 'cell_database' AND source_type IN "
                 f"({','.join('?' * len(st))}) GROUP BY technology, mcc, mnc, cell_id", st):
+            props = {"kind": "observed_centroid", **{k: r[k] for k in r.keys() if k not in ("lat", "lon")},
+                     "note": "mean device position while serving; NOT the tower position"}
+            em = emitters.get((r["technology"], r["mcc"], r["mnc"], r["cell_id"]))
+            if em is not None:
+                props.update({k: em[k] for k in ("est_tx_lat", "est_tx_lon", "fit_rmse_m", "pos_sigma_m", "n_points", "n_ta")})
+                feats.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [em["est_tx_lon"], em["est_tx_lat"]]},
+                              "properties": {"kind": "estimated_emitter", "technology": r["technology"], "mcc": r["mcc"],
+                                             "mnc": r["mnc"], "cell_id": r["cell_id"],
+                                             **{k: em[k] for k in ("fit_rmse_m", "pos_sigma_m", "n_points", "n_ta",
+                                                                   "path_loss_exponent", "sigma_db")},
+                                             "note": "passive estimate from device reports (RSRP decay + timing advance); "
+                                                     "not a surveyed tower position"}})
+                feats.append({"type": "Feature", "geometry": {"type": "LineString", "coordinates": [
+                    [r["lon"], r["lat"]], [em["est_tx_lon"], em["est_tx_lat"]]]}, "properties": {"kind": "emitter_link"}})
             feats.append({"type": "Feature", "geometry": {"type": "Point", "coordinates": [r["lon"], r["lat"]]},
-                          "properties": {"kind": "observed_centroid", **{k: r[k] for k in r.keys() if k not in ("lat", "lon")},
-                                         "note": "mean device position while serving; NOT the tower position"}})
+                          "properties": props})
         if bbox:
             try:
                 x0, y0, x1, y1 = (float(v) for v in bbox.split(","))

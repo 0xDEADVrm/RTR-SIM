@@ -165,3 +165,7 @@ Every stored real report is scored as it arrives (rule detectors with plain-lang
 learns your own network's normal behaviour, reporter-integrity checks) and grouped into alerts with evidence on the live
 map. Alerts are risk evidence for an analyst, not proof. Measured on held-out simulator seeds only:
 [docs/rtr_ai.md](docs/rtr_ai.md).
+
+v0.3 adds duplicate-identity and overshadow detectors, estimated transmitter positions (map, `/cells.geojson`, KML
+export), 3G (UMTS) in the measurement contract, and file presets for licensed receive-only scanners. What it improved
+and what it did not (the evasive clone is still caught at most late): [CHANGELOG.md](CHANGELOG.md).

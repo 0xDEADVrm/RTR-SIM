@@ -34,6 +34,9 @@ DATA_PATH_SOURCES = [
     *(ROOT / "rtr_live" / "adapters").glob("*.py"),
     ROOT / "rtr_live" / "ingest.py",
     ROOT / "rtr_live" / "normalize.py",
+    ROOT / "rtr_live" / "kml.py",
+    *(ROOT / "rtr_ai").glob("*.py"),                   # the engine only reads reports; it never drives a radio
+    *(ROOT / "configs" / "live").glob("*.json"),        # scanner presets map FILES from external, licensed receivers
 ]
 
 

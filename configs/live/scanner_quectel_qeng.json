@@ -1,0 +1,49 @@
+{
+  "name": "scanner_quectel_qeng",
+  "delimiter": ",",
+  "timestamp_column": "utc_time",
+  "timestamp_format": "iso",
+  "timestamp_timezone_utc": true,
+  "device_id_column": "receiver_id",
+  "observer_type": "external_scanner",
+  "location_source": "gps",
+  "_comment": [
+    "CSV written by YOUR logger from a Quectel module's AT+QENG=\"servingcell\" responses, one row per response,",
+    "columns named after the QENG fields. RTR only reads the file; it never talks to the modem.",
+    "LTE field order: state,\"LTE\",is_tdd,MCC,MNC,cellID,PCID,earfcn,freq_band_ind,UL_bandwidth,DL_bandwidth,TAC,RSRP,RSRQ,RSSI,SINR,...",
+    "WCDMA field order: state,\"WCDMA\",MCC,MNC,LAC,cellID,uarfcn,PSC,RAC,RSCP,ecio,...",
+    "cellID and LAC are hexadecimal in the documentation; TAC is treated as hex too. CHECK ONE ROW from your module",
+    "(a known cell id, or OpenCellID for your area) and remove 'tac' from hex_columns if your module prints decimals.",
+    "SINR: Quectel's forum documents dB (-20..30). Some modules/firmware print a raw 0..250 value; for those add",
+    "\"scale\": {\"rssnr_db\": {\"mul\": 0.2, \"add\": -20}}. Values outside -20..30 are rejected with a reason, never kept.",
+    "UL/DL_bandwidth are indices, not MHz, so they are not mapped."
+  ],
+  "columns": {
+    "technology": "rat",
+    "mcc": "mcc",
+    "mnc": "mnc",
+    "cell_id": "cellid",
+    "pci": "pcid",
+    "earfcn": "earfcn",
+    "band": "freq_band_ind",
+    "tac": "tac",
+    "lac": "lac",
+    "uarfcn": "uarfcn",
+    "psc": "psc",
+    "rsrp_dbm": "rsrp",
+    "rsrq_db": "rsrq",
+    "rssnr_db": "sinr",
+    "rscp_dbm": "rscp",
+    "ecno_db": "ecio",
+    "latitude": "lat",
+    "longitude": "lon",
+    "accuracy_m": "pos_acc_m"
+  },
+  "hex_columns": [
+    "cell_id",
+    "lac",
+    "tac"
+  ],
+  "constants": {},
+  "trust_note": "Quectel engineering-mode capture (licensed receive-only use, logged outside RTR); independent observer, not operator ground truth and not a rogue-cell label"
+}

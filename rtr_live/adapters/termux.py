@@ -21,8 +21,9 @@ from rtr_contracts.measurement import (Collection, DeviceState, Location, Measur
 from .common import AdapterResult, clean, deterministic_id, first
 
 FORMAT = "termux_cellinfo_v1"
-TECH = {"lte": "LTE", "nr": "NR", "gsm": "GSM"}
-UNSUPPORTED = {"wcdma", "umts", "cdma", "tdscdma"}
+TECH = {"lte": "LTE", "nr": "NR", "gsm": "GSM", "wcdma": "UMTS", "umts": "UMTS"}
+UNSUPPORTED = {"cdma", "tdscdma"}
+LOCATION_PROVIDER = {"gps": "gps", "network": "network", "fused": "fused"}
 COMMON_KEYS = {"type", "registered", "asu", "level", "dbm", "timestamp", "connection_status", "alpha_long", "alpha_short"}
 SDK_TO_ANDROID = {26: 8, 27: 8, 28: 9, 29: 10, 30: 11, 31: 12, 32: 12, 33: 13, 34: 14, 35: 15, 36: 16, 37: 17}
 
@@ -34,6 +35,8 @@ K = {  # field -> accepted key aliases (first present wins)
     "rsrp": ["rsrp"], "rsrq": ["rsrq"], "rssnr": ["rssnr", "snr"], "rssi": ["rssi"], "cqi": ["cqi"],
     "ss_rsrp": ["ss_rsrp", "ssRsrp"], "ss_rsrq": ["ss_rsrq", "ssRsrq"], "ss_sinr": ["ss_sinr", "ssSinr"],
     "csi": ["csi_rsrp", "csiRsrp", "csi_rsrq", "csiRsrq", "csi_sinr", "csiSinr"], "bsic": ["bsic"],
+    # UMTS (CellIdentityWcdma / CellSignalStrengthWcdma). Key names unverified like the rest: unmapped keys are logged.
+    "psc": ["psc"], "uarfcn": ["uarfcn"], "rscp": ["rscp"], "ecno": ["ecno", "ec_no", "ecNo"],
 }
 
 
@@ -58,7 +61,7 @@ def _radio_and_meas(cell: dict, tech: str, used: set, reasons: dict):
     mcc, mnc = _mcc_mnc(cell, used, reasons)
     r = {"technology": tech, "mcc": mcc, "mnc": mnc}
     m = {}
-    cid_max = {"GSM": 65535, "LTE": 2 ** 28 - 1, "NR": 2 ** 36 - 1}[tech]
+    cid_max = {"GSM": 65535, "UMTS": 2 ** 28 - 1, "LTE": 2 ** 28 - 1, "NR": 2 ** 36 - 1}[tech]
     r["cell_id"] = clean(first(cell, K["cell_id"], used), 0, cid_max, "cell_id", reasons, integer=True)
     if tech == "GSM":
         r["lac"] = clean(first(cell, K["lac"], used), 0, 65535, "lac", reasons, integer=True)
@@ -69,6 +72,16 @@ def _radio_and_meas(cell: dict, tech: str, used: set, reasons: dict):
             rssi = first(cell, ["dbm"], used)
         m["rssi_dbm"] = clean(rssi, -120, -25, "rssi_dbm", reasons)
         r["timing_advance"] = clean(first(cell, K["ta"], used), 0, 219, "timing_advance", reasons, integer=True)
+    elif tech == "UMTS":
+        r["lac"] = clean(first(cell, K["lac"], used), 0, 65535, "lac", reasons, integer=True)
+        r["psc"] = clean(first(cell, K["psc"], used), 0, 511, "psc", reasons, integer=True)
+        r["uarfcn"] = clean(first(cell, K["uarfcn"], used), 0, 16383, "uarfcn", reasons, integer=True)
+        rscp = first(cell, K["rscp"], used)
+        if rscp is None and "dbm" in cell:              # CellSignalStrengthWcdma.getDbm() returns RSCP
+            rscp = cell["dbm"]
+            reasons["rscp_dbm"] = "from_dbm"
+        m["rscp_dbm"] = clean(rscp, -120, -24, "rscp_dbm", reasons)
+        m["ecno_db"] = clean(first(cell, K["ecno"], used), -24, 1, "ecno_db", reasons)
     elif tech == "LTE":
         r["tac"] = clean(first(cell, K["tac"], used), 0, 65535, "tac", reasons, integer=True)
         r["pci"] = clean(first(cell, K["pci"], used), 0, 503, "pci", reasons, integer=True)
@@ -111,7 +124,8 @@ def _neighbour(cell: dict, tech: str) -> Neighbour | None:
     try:
         return Neighbour(technology=tech, pci=r.get("pci"), earfcn=r.get("earfcn"), nrarfcn=r.get("nrarfcn"),
                          arfcn=r.get("arfcn"), rsrp_dbm=m.get("rsrp_dbm"), rsrq_db=m.get("rsrq_db"),
-                         rssi_dbm=m.get("rssi_dbm"), ss_rsrp_dbm=m.get("ss_rsrp_dbm"), ss_rsrq_db=m.get("ss_rsrq_db"))
+                         rssi_dbm=m.get("rssi_dbm"), ss_rsrp_dbm=m.get("ss_rsrp_dbm"), ss_rsrq_db=m.get("ss_rsrq_db"),
+                         psc=r.get("psc"), uarfcn=r.get("uarfcn"), rscp_dbm=m.get("rscp_dbm"))
     except ValidationError:
         return None
 
@@ -124,7 +138,8 @@ def _location(loc, reasons: dict):
         acc = float(loc.get("accuracy"))
         if acc <= 0:
             raise ValueError
-        return Location(latitude=float(loc["latitude"]), longitude=float(loc["longitude"]), accuracy_m=acc)
+        return Location(latitude=float(loc["latitude"]), longitude=float(loc["longitude"]), accuracy_m=acc,
+                        location_source=LOCATION_PROVIDER.get(str(loc.get("provider", "")).lower(), "unknown"))
     except (KeyError, TypeError, ValueError, ValidationError):
         reasons["location"] = "invalid"
         return None
@@ -132,7 +147,7 @@ def _location(loc, reasons: dict):
 
 def parse_item(item: dict, *, device_id: str, source_id: str, collector: dict | None = None,
                source_type: str = "android_ue") -> AdapterResult:
-    """One collector poll -> one MeasurementRecord per registered (serving) GSM/LTE/NR cell."""
+    """One collector poll -> one MeasurementRecord per registered (serving) GSM/UMTS/LTE/NR cell."""
     res = AdapterResult()
     collector = collector or {}
     cells = item.get("cellinfo")
@@ -163,7 +178,7 @@ def parse_item(item: dict, *, device_id: str, source_id: str, collector: dict | 
             continue
         (serving if cell.get("registered") else neigh).append((cell, TECH[t]))
     if not serving:
-        res.errors.append("no registered GSM/LTE/NR serving cell (no service, airplane mode, 3G-only or permission missing)")
+        res.errors.append("no registered GSM/UMTS/LTE/NR serving cell (no service, airplane mode, CDMA-only or permission missing)")
         return res
     neighbours = [n for n in (_neighbour(c, t) for c, t in neigh) if n is not None]
     for c, _ in neigh:
@@ -203,7 +218,8 @@ def parse_item(item: dict, *, device_id: str, source_id: str, collector: dict | 
                                       device_model=str(item.get("device_model") or "")[:64] or None,
                                       os_version=str(sdk) if sdk else None,
                                       app_version=str(collector.get("app_version") or "")[:32] or None,
-                                      trust_note="termux-api cellinfo; modem-reported values, not RF-verified"))
+                                      trust_note="termux-api cellinfo; modem-reported values, not RF-verified",
+                                      observer_type="ue"))
             res.records.append(rec)
         except ValidationError as e:
             res.errors.append(f"contract validation failed: {e.errors()[0]['loc']}: {e.errors()[0]['msg']}"[:300])

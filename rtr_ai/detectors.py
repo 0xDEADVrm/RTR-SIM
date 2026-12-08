@@ -9,7 +9,12 @@ Infrastructure evidence (is something wrong with this cell?):
   mobility     the area where a cell is observed is moving (a cell on wheels)
   downgrade    4G/5G -> 2G while other devices nearby stay on 4G/5G, with a strong 2G signal
   neighbours   neighbour set unlike the cell's established neighbourhood
-  signal       unusually strong signal for this cell
+  signal       signal stronger than this cell's fitted path-loss curve predicts at the report's distance from the
+               estimated transmitter (falls back to the cell's level distribution before a fit exists)
+  duplicate_identity  two observers see one global cell identity behave like two transmitters (conflicting
+               PCI / channel / TAC, or path-loss residuals that disagree by > 18 dB), within 30 s
+  overshadow   SINR / RSRQ collapse while RSRP stays normal, on several devices: co-channel interference from an
+               overlapping transmitter
 Reporter evidence (is this *report* trustworthy?):
   reporter     quarantined rate, bad clock, frozen measurements, clock-synchronised reports from several devices
 """
@@ -31,6 +36,7 @@ class Evidence:
     score: float
     available: bool
     reason: str = ""
+    flag: bool = False          # detector-specific marker the engine records (overshadow: quality collapsed here)
 
 
 NA = lambda why: Evidence(0.0, False, why)     # noqa: E731
@@ -164,22 +170,43 @@ def mobility(r: Report, prof: CellProfile | None, young: bool = True) -> Evidenc
 
 
 def downgrade(r: Report, dev: DeviceState | None, others: dict[str, str]) -> Evidence:
-    if r.technology != "GSM":
+    """Forced step-down to an older radio technology. Step-downs within 5 minutes are followed as ONE chain, so
+    NR -> LTE -> UMTS -> GSM accumulates risk instead of each hop looking like an ordinary reselection."""
+    rank = RAT_RANK.get(r.technology, 3)
+    if rank >= 3:
         return Evidence(0.0, True)
     s, why = 0.0, []
-    transition = dev is not None and dev.last_tech in ("LTE", "NR") and dev.last_t is not None and r.t - dev.last_t <= 180
+    # the step-down happens at THIS report (previous report on a higher RAT within 3 min), as in v0.2
+    step = dev is not None and dev.last_tech is not None and RAT_RANK.get(dev.last_tech, 0) > rank \
+        and dev.last_t is not None and r.t - dev.last_t <= 180
+    chain = [r.technology]
+    if step:
+        chain = [dev.last_tech, r.technology]
+        for t, tech in reversed(list(dev.rat_hist)[:-1]):            # earlier RAT changes, newest first
+            if r.t - t > 300 or RAT_RANK.get(tech, 0) <= RAT_RANK.get(chain[0], 0):
+                break
+            chain.insert(0, tech)
+    top = max(RAT_RANK.get(t, 0) for t in chain)
+    hops = len(chain) - 1
     n_o = len(others)
-    share = sum(1 for v in others.values() if v in ("LTE", "NR")) / n_o if n_o else 0.0
-    context = n_o >= 3 and share >= 0.7
-    if transition:
-        s, why = 0.5, [f"device dropped from {dev.last_tech} to 2G"]
+    higher = sum(1 for v in others.values() if RAT_RANK.get(v, 0) >= 3) / n_o if n_o else 0.0
+    context = n_o >= 3 and higher >= 0.7
+    base = 0.5 if r.technology == "GSM" else 0.35
+    if step and top >= 3:
+        s = base
+        why.append(f"device stepped down {' -> '.join(chain)}" if hops > 1 else f"device dropped from {chain[0]} to "
+                   f"{'2G' if r.technology == 'GSM' else '3G'}")
+        if hops > 1:
+            s += 0.1 * min(hops - 1, 2)
     if context:
-        s = s + 0.3 if transition else 0.4
-        why.append(f"{share:.0%} of {n_o} other devices nearby stay on 4G/5G")
-    if r.rsrp is not None and r.rsrp >= -70 and (transition or context):
+        s = s + 0.3 if s > 0 else (0.4 if r.technology == "GSM" else 0.3)
+        why.append(f"{higher:.0%} of {n_o} other devices nearby stay on 4G/5G")
+    strong = (r.technology == "GSM" and r.rsrp is not None and r.rsrp >= -70) or \
+             (r.technology == "UMTS" and r.rsrp is not None and r.rsrp >= -65)
+    if strong and (step or context):
         s += 0.2
-        why.append(f"unusually strong 2G signal ({r.rsrp:.0f} dBm)")
-    if dev is not None and dev.gsm_run >= 2 and context:
+        why.append(f"unusually strong {'2G' if r.technology == 'GSM' else '3G'} signal ({r.rsrp:.0f} dBm)")
+    if r.technology == "GSM" and dev is not None and dev.gsm_run >= 2 and context:
         # A real capture holds the device on 2G; a momentary reselection does not. Sustained 2G while nearby devices
         # keep 4G/5G raises confidence beyond the one-off drop.
         s += 0.15
@@ -200,11 +227,128 @@ def neighbours(r: Report, prof: CellProfile | None) -> Evidence:
 
 
 def signal(r: Report, prof: CellProfile | None) -> Evidence:
+    """Too strong for where the device is. With an emitter fit, the residual against the cell's own log-distance
+    path-loss curve is used, so a phone standing under a legitimate tower (very strong, but expected there) is not
+    flagged. Before a fit exists, falls back to the cell's level distribution."""
+    if prof is not None and prof.good_fit is not None and prof.good_fit.n_points >= 30:
+        rd = prof.rsrp_residual(r)
+        if rd is not None:
+            res, d = rd
+            z = res / max(prof.good_fit.sigma_db, 4.0)
+            s = _clip((z - 2.5) / 2.5, 0, 0.6)
+            return Evidence(s, True, f"signal {r.rsrp:.0f} dBm is {res:.0f} dB stronger than this cell should be "
+                                     f"{d:.0f} m from its estimated transmitter" if s > 0 else "")
     if prof is None or prof.level.n < 30 or r.rsrp is None:
         return NA("signal profile not established")
     z = prof.level.z(r.rsrp)
     s = _clip((z - 2.5) / 2.5, 0, 0.6)
     return Evidence(s, True, f"signal {r.rsrp:.0f} dBm is {z:.1f} sd above this cell's usual level" if s > 0 else "")
+
+
+def duplicate_identity(r: Report, window, resid: float | None, rule_c: bool = False) -> Evidence:
+    """Multi-observer check over the last 30 s of reports for the same global cell identity (technology, MCC, MNC,
+    cell id) from OTHER, trusted observers (phones with low reporter-integrity risk, or licensed scanners).
+
+      A  same identity with a different PCI or channel within 1 km             -> 0.90  (two transmitters, one id)
+      B  same identity, PCI and channel but a different TAC/LAC within 1 km     -> 0.85
+      C  devices within 400 m whose RSRP residuals against the cell's fitted path-loss curve split into two groups
+         (>= 3 devices each) more than 18 dB apart, with a statistically clear gap      -> 0.85
+
+    Rule C uses residuals, not raw RSRP: on normal simulated traffic 24.8% of same-cell phone pairs within 400 m and
+    30 s differ by more than 18 dB in raw RSRP just from distance and fading. Comparing single pairs of residuals is
+    still noise (it fired on 15% of normal reports), hence the group test. Even the group test fires on legitimate
+    SECTOR cells, whose main and side lobes form exactly two residual groups, so rule C is OFF by default
+    (EngineConfig.duplicate_rule_c)."""
+    if window is None:
+        return NA("no other observer of this identity in the last 30 s")
+    others = [o for o in window if r.t - o["t"] <= 30 and o["device"] != r.device and o["trusted"]]
+    if not others:
+        return NA("no other trusted observer of this identity in the last 30 s")
+    s, why = 0.0, []
+    ch = r.earfcn
+    for o in others:
+        if not (r.located and o["lat"] is not None):
+            continue
+        d = dist_m(r.lat, r.lon, o["lat"], o["lon"])
+        who = "a licensed scanner" if o["observer"] == "external_scanner" else "another device"
+        if d <= 1000:
+            if (r.pci is not None and o["pci"] is not None and r.pci != o["pci"]) or \
+                    (ch is not None and o["ch"] is not None and ch != o["ch"]):
+                if s < 0.9:
+                    s = 0.9
+                    why.append(f"{who} {d:.0f} m away saw the same cell id with PCI {o['pci']} / channel {o['ch']} "
+                               f"(this report: PCI {r.pci} / channel {ch}): two transmitters claim one identity")
+                continue
+            if r.tac is not None and o["tac"] is not None and r.tac != o["tac"]:
+                if s < 0.85:
+                    s = 0.85
+                    why.append(f"{who} {d:.0f} m away saw the same cell with TAC {o['tac']} (this report: {r.tac})")
+                continue
+    if rule_c and s < 0.85 and resid is not None and r.located:
+        split = _two_source_split(r, resid, others)
+        if split is not None:
+            hi, lo, n_hi, n_lo = split
+            s = 0.85
+            why.append(f"devices within 400 m split into two groups whose signals differ by {hi - lo:.0f} dB after "
+                       f"allowing for distance to the transmitter ({n_hi} vs {n_lo} devices): two sources, one identity")
+    return Evidence(s, True, "; ".join(why[:2]))
+
+
+def _two_source_split(r: Report, resid: float, others, gap_db: float = 18.0, min_dev: int = 3, min_t: float = 4.0):
+    """Robust group test behind rule C. Latest residual per device within 400 m (this report included); find the split
+    of the sorted residuals into a high and a low group (>= min_dev devices each) with the largest median gap. Fire
+    only if that gap exceeds gap_db AND is statistically clear (difference / pooled standard error >= min_t). A single
+    pair exceeding 18 dB is chance: with ~7 dB residual spread it happens on most normal reports."""
+    latest = {r.device: resid}
+    for o in others:
+        if o["resid"] is not None and o["lat"] is not None and dist_m(r.lat, r.lon, o["lat"], o["lon"]) <= 400:
+            latest[o["device"]] = o["resid"]
+    v = np.sort(np.array(list(latest.values()), float))
+    if len(v) < 2 * min_dev:
+        return None
+    best = None
+    for k in range(min_dev, len(v) - min_dev + 1):
+        lo, hi = v[:k], v[k:]
+        gap = float(np.median(hi) - np.median(lo))
+        if best is None or gap > best[0]:
+            best = (gap, hi, lo)
+    gap, hi, lo = best
+    se = math.sqrt(np.var(hi, ddof=1) / len(hi) + np.var(lo, ddof=1) / len(lo)) + 1e-9
+    if gap <= gap_db or gap / se < min_t:
+        return None
+    return float(np.median(hi)), float(np.median(lo)), len(hi), len(lo)
+
+
+def overshadow(r: Report, prof: CellProfile | None, resid: float | None, min_bin: int = 20) -> Evidence:
+    """Co-channel interference from an overlapping transmitter on this cell's channel (an evasive clone): RSRP is
+    normal or high, but SINR (>= 7 dB) or RSRQ (>= 4 dB) is far below what this cell normally shows at that RSRP,
+    on 3+ devices within 2 min. A clone on the same channel and PCI produces this where its signal and the real
+    cell's are of similar strength (simulator, training seeds: 24% of clone-camped reports with a baseline vs 5% of
+    normal ones reach the 7 dB SINR deficit; congestion 1.4%). One phone alone never fires it.
+
+    A second signature was tried and removed: comparing each 150 m pocket's residuals with its own history. It did
+    not separate clones from normal traffic (z >= 4 on 3.5% of normal reports; almost no clone pocket had history)."""
+    if prof is None or r.rsrp is None or (r.snr is None and r.rsrq is None):
+        return NA("no quality measurements")
+    b = prof.qbin(r.rsrp)
+    ws, wq = prof.q_snr.get(b), prof.q_rsrq.get(b)
+    ds = (ws.mean - r.snr) if ws is not None and ws.n >= min_bin and r.snr is not None else None
+    dq = (wq.mean - r.rsrq) if wq is not None and wq.n >= min_bin and r.rsrq is not None else None
+    if ds is None and dq is None:
+        return NA("quality baseline for this signal level not established")
+    if resid is not None and resid < -3:
+        return Evidence(0.0, True)              # RSRP itself is weak for the distance: not an overshadowing pattern
+    if not ((ds is not None and ds >= 7) or (dq is not None and dq >= 4)):
+        return Evidence(0.0, True)
+    n = len({d for t, d in prof.collapses if r.t - t <= 120} | {r.device})
+    s = 0.0 if n < 3 else (0.5 if n == 3 else 0.7)
+    what = (f"SINR {ds:.0f} dB" if ds is not None and ds >= 7 else f"RSRQ {dq:.0f} dB") + " below this cell's usual value"
+    return Evidence(s, True, f"{what} at {r.rsrp:.0f} dBm on {n} device(s) in 2 min while the signal stays strong: "
+                             f"co-channel interference from an overlapping transmitter" if s > 0 else
+                    f"{what} on {n} device(s) so far (needs 3)", flag=True)
+
+
+RAT_RANK = {"NR": 4, "LTE": 3, "UMTS": 2, "GSM": 1}
 
 
 def reporter(r: Report, dev: DeviceState | None, prof: CellProfile | None, dev_states: dict) -> Evidence:

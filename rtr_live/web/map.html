@@ -97,6 +97,7 @@
       <div><span class="sw" style="background:transparent;border:2px solid #e5534b"></span>Quarantined report</div>
       <div><span class="sw" style="background:#5aa9e6;box-shadow:0 0 0 2px #fff"></span>Observed cell, in reference</div>
       <div><span class="sw" style="background:#e0a43a;box-shadow:0 0 0 2px #fff"></span>Observed cell, not in reference</div>
+      <div><span class="sw" style="background:#0f1419;box-shadow:0 0 0 3px #c9d4de"></span>Estimated transmitter (passive fit)</div>
       <div><span class="sw" style="background:#8a97a5;box-shadow:0 0 0 2px #e5534b"></span>Report with AI risk &ge; 0.5</div>
       <div><span class="sw" style="background:#e5534b;width:14px;height:14px"></span>AI alert (high) / <span style="color:#e0a43a">elevated</span></div>
     </div>
@@ -142,8 +143,10 @@
              properties: { lvl: level(o), q: o.quarantined ? 1 : 0, risk: o.ai_risk || 0, txt: describe(o) } };
   }
   function describe(o) {
-    var sig = o.rsrp_dbm != null ? "RSRP " + o.rsrp_dbm : o.ss_rsrp_dbm != null ? "SS-RSRP " + o.ss_rsrp_dbm : o.rssi_dbm != null ? "RSSI " + o.rssi_dbm : "no signal value";
-    return o.technology + " " + o.mcc + "-" + o.mnc + " cell " + o.cell_id + (o.pci != null ? " PCI " + o.pci : "") + " | " + sig + " dBm";
+    var sig = o.rsrp_dbm != null ? "RSRP " + o.rsrp_dbm : o.ss_rsrp_dbm != null ? "SS-RSRP " + o.ss_rsrp_dbm : o.rscp_dbm != null ? "RSCP " + o.rscp_dbm : o.rssi_dbm != null ? "RSSI " + o.rssi_dbm : "no signal value";
+    return o.technology + " " + o.mcc + "-" + o.mnc + " cell " + o.cell_id + (o.pci != null ? " PCI " + o.pci : "") + (o.psc != null ? " PSC " + o.psc : "") + " | " + sig + " dBm" +
+      (o.location_source === "cell_database" ? " | no GPS: catalogued cell position (&plusmn;" + Math.round(o.accuracy_m) + " m)" : "") +
+      (o.observer_type === "external_scanner" ? " | licensed scanner" : "");
   }
   map.on("load", function () {
     map.addSource("obs", { type: "geojson", data: points });
@@ -154,7 +157,11 @@
       "circle-stroke-width": ["case", [">=", ["get", "risk"], 0.5], 3, ["==", ["get", "q"], 1], 2, 0],
       "circle-stroke-color": ["case", [">=", ["get", "risk"], 0.5], "#ff3b30", "#e5534b"], "circle-opacity": 0.85 } });
     map.addSource("cells", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-    map.addLayer({ id: "cells", type: "circle", source: "cells", paint: {
+    map.addLayer({ id: "emitter-links", type: "line", source: "cells", filter: ["==", ["get", "kind"], "emitter_link"],
+      paint: { "line-color": "#c9d4de", "line-width": 1, "line-dasharray": [2, 2], "line-opacity": 0.7 } });
+    map.addLayer({ id: "emitters", type: "circle", source: "cells", filter: ["==", ["get", "kind"], "estimated_emitter"],
+      paint: { "circle-radius": 6, "circle-color": "#0f1419", "circle-stroke-width": 3, "circle-stroke-color": "#c9d4de" } });
+    map.addLayer({ id: "cells", type: "circle", source: "cells", filter: ["==", ["get", "kind"], "observed_centroid"], paint: {
       "circle-radius": ["interpolate", ["linear"], ["get", "n"], 1, 5, 200, 12],
       "circle-color": ["case", ["==", ["get", "ref_known"], 1], "#5aa9e6", "#e0a43a"],
       "circle-stroke-width": 2, "circle-stroke-color": "#ffffff", "circle-opacity": 0.95 } });
@@ -165,11 +172,19 @@
       "circle-stroke-width": 2, "circle-stroke-color": ["case", ["==", ["get", "level"], "high"], "#e5534b", "#e0a43a"] } });
     map.on("click", "alerts", function (e) { showAlert(JSON.parse(e.features[0].properties.json), e.lngLat); });
     map.on("click", "obs", function (e) { popup(e.lngLat, e.features[0].properties.txt); });
+    map.on("click", "emitters", function (e) {
+      var p = e.features[0].properties;
+      popup(e.lngLat, "<b>Estimated transmitter</b><br>" + esc(p.technology + " " + p.mcc + "-" + p.mnc + " cell " + p.cell_id) +
+        "<br>Fit from " + p.n_points + " reports (" + p.n_ta + " with timing advance)<br>Range residual " + p.fit_rmse_m +
+        " m; signal residual " + p.sigma_db + " dB<br><i>Passive estimate from device reports, not a surveyed tower position.</i>");
+    });
     map.on("click", "cells", function (e) {
       var p = e.features[0].properties;
       popup(e.lngLat, p.technology + " " + p.mcc + "-" + p.mnc + " cell " + p.cell_id + "<br>" + p.n + " reports from " + p.devices +
         " device(s)<br>Reference: " + (p.ref_known == 1 ? "known (confidence " + p.ref_conf + ")" : "NOT in reference data") +
-        (p.quarantined > 0 ? "<br>Quarantined reports: " + p.quarantined : "") + "<br><i>Marker = mean device position, not tower position</i>");
+        (p.quarantined > 0 ? "<br>Quarantined reports: " + p.quarantined : "") +
+        (p.est_tx_lat != null ? "<br>Estimated transmitter: dashed line (range residual " + p.fit_rmse_m + " m)" : "") +
+        "<br><i>Marker = mean device position, not tower position</i>");
     });
   });
   function popup(ll, html) { if (!hasMap) return; new maplibregl.Popup({ closeButton: false, maxWidth: "320px" }).setLngLat(ll).setHTML(html).addTo(map); }

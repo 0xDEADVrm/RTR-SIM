@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS ai_incidents(
   mcc TEXT, mnc TEXT, cell_id INTEGER, opened_t REAL, last_t REAL, peak REAL, n_reports INTEGER, n_devices INTEGER,
   lat REAL, lon REAL, data TEXT NOT NULL, updated_ms INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS ai_inc_last ON ai_incidents(last_t);
+CREATE TABLE IF NOT EXISTS ai_cells(
+  technology TEXT NOT NULL, mcc TEXT NOT NULL, mnc TEXT NOT NULL, cell_id INTEGER NOT NULL, est_tx_lat REAL, est_tx_lon REAL,
+  fit_rmse_m REAL, pos_sigma_m REAL, sigma_db REAL, path_loss_exponent REAL, n_points INTEGER, n_ta INTEGER,
+  updated_ms INTEGER NOT NULL, PRIMARY KEY(technology, mcc, mnc, cell_id));
 CREATE TABLE IF NOT EXISTS ai_feedback(
   id INTEGER PRIMARY KEY AUTOINCREMENT, incident_id TEXT NOT NULL, verdict TEXT NOT NULL, note TEXT, source_id TEXT,
   ts_ms INTEGER NOT NULL);
@@ -58,6 +62,7 @@ class AIWorker:
                                           min_devices_high=settings.ai_min_devices_high), self._reference(), fusion)
         self.engine.incidents._new_id = _incident_id
         self.cursor = 0
+        self._fit_written: dict[tuple, int] = {}      # cell -> fit_seq last persisted to ai_cells
         self.wake = threading.Event()
         self.stop_ev = threading.Event()
         self.thread: threading.Thread | None = None
@@ -118,9 +123,11 @@ class AIWorker:
         if last == self.cursor:
             return 0
         t0 = time.perf_counter()
-        scores, incidents, events = [], {}, []
+        scores, incidents, events, touched = [], {}, [], set()
         for r, nbs in rows:
-            a = self.engine.process(report_from_live(r, nbs))
+            rep = report_from_live(r, nbs)
+            touched.add(rep.cell)
+            a = self.engine.process(rep)
             d = a.to_row()
             scores.append((r["record_key"], d["risk"], d["integrity"], d["anomaly"], json.dumps(d["evidence"]),
                            json.dumps(d["reasons"]), d["incident_id"], d["fusion"], now_ms()))
@@ -146,6 +153,7 @@ class AIWorker:
                           (d["incident_id"], d["kind"], d["level"], d["status"], d["technology"], d["mcc"], d["mnc"],
                            d["cell_id"], d["opened_t"], d["last_t"], d["peak_score"], d["n_reports"], d["n_devices"],
                            d["lat"], d["lon"], json.dumps(d), now_ms()))
+            self._write_emitters(w, touched)
             w.execute("INSERT INTO meta VALUES('ai_cursor', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (str(last),))
         self.cursor = last
         self.scored += len(scores)
@@ -157,10 +165,24 @@ class AIWorker:
                 self.bus.publish(e)
         return len(scores) or 1
 
+    def _write_emitters(self, w, cells):
+        rows = []
+        for cell in cells:
+            e = self.engine.emitter(cell)
+            if e is None or self._fit_written.get(cell) == e["fit_seq"]:
+                continue
+            self._fit_written[cell] = e["fit_seq"]
+            rows.append((e["technology"], e["mcc"], e["mnc"], e["cell_id"], e["est_tx_lat"], e["est_tx_lon"], e["fit_rmse_m"],
+                         e["pos_sigma_m"], e["sigma_db"], e["path_loss_exponent"], e["n_points"], e["n_ta"], now_ms()))
+        if rows:
+            w.executemany("INSERT OR REPLACE INTO ai_cells VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+
     # ------------------------------------------------------------------------------------------------------- thread
     def _run(self):
         try:
             self.rebuild()
+            with self.store.write() as w:                 # estimates are derived state: refresh them after a rebuild
+                self._write_emitters(w, list(self.engine.cells))
             self.ready = True
             while not self.stop_ev.is_set():
                 if self.step() == 0:

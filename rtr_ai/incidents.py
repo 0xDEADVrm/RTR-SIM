@@ -22,6 +22,9 @@ ALTERNATIVES = {
     "signal": "device very close to a legitimate site or a repeater",
     "anomaly": "unusual but legitimate radio conditions not yet seen by this deployment",
     "reporter": "a phone with a broken clock or a buggy collector app",
+    "duplicate_identity": "a device or scanner misreporting PCI/TAC, an operator re-planning a cell mid-window, or two "
+                          "legitimate cells reusing an identity across a border",
+    "overshadow": "heavy load or external interference on the channel (events, faulty equipment) that also degrades SINR",
 }
 
 

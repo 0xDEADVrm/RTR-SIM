@@ -38,7 +38,7 @@ question of your authorization; the capabilities above are simply not part of th
 
 | Guarantee | Enforcement |
 | --- | --- |
-| Receive-only | `tests/test_scope_policy.py` allow-lists the only external commands the collector may run (`termux-telephony-cellinfo`, `termux-location`, `termux-battery-status`, `getprop`) and fails on any transmit/modem/SDR token |
+| Receive-only | `tests/test_scope_policy.py` allow-lists the only external commands the collector may run (`termux-telephony-cellinfo`, `termux-location`, `termux-battery-status`, `getprop`) and fails on any transmit/modem/SDR token in the collector, the adapters, ingest, the KML exporter, the whole `rtr_ai` engine and every mapping/preset in `configs/live`. Scanner presets (v0.3) only map CSV files that separately operated, licensed receive-only equipment already wrote; RTR never opens a serial port or sends a command to a modem or SDR |
 | No identities/content | the same test denies `termux-sms-*`, `termux-call-*`, `termux-telephony-deviceinfo` and asserts the `measurement_v1` contract has no IMSI/IMEI/MSISDN/SMS/call field |
 | Evidence not proof | alert summaries carry the disclaimer (`rtr_ai/incidents.py`, `rtr_live/ai.py`, `service.py`); checked in `tests/ai` and `tests/live` |
 | Simulator-only results | evaluation output is labelled synthetic; real labels come only from analyst verdicts, kept in a separate table and never fed to scoring |
