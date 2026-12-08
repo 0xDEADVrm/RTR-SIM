@@ -266,6 +266,34 @@ def duplicate_identity(r: Report, window, resid: float | None, rule_c: bool = Fa
         return NA("no other trusted observer of this identity in the last 30 s")
     s, why = 0.0, []
     ch = r.earfcn
+    # Coherence (v0.3.1). A real duplicate is ONE extra transmitter: the identity shows exactly two physical
+    # signatures. Reports giving one identity three or more PCI/channel (or TAC) values within 30 s are incoherent:
+    # faulty or fabricated reports (a Sybil burst "framing" the cell), which the reporter detector judges. Every
+    # observer in the window counts here, trusted or not, because a fabricating group is trusted until caught.
+    near = [o for o in window if r.t - o["t"] <= 30 and o["lat"] is not None and r.located
+            and dist_m(r.lat, r.lon, o["lat"], o["lon"]) <= 1000]
+    phys = {(o["pci"], o["ch"]) for o in near} | {(r.pci, ch)}
+    tacs = {o["tac"] for o in near if o["tac"] is not None} | ({r.tac} if r.tac is not None else set())
+    if len(phys) > 2:
+        return NA(f"this identity was reported with {len(phys)} different PCI/channel values within 30 s: incoherent "
+                  f"(faulty or fabricated reports), not a second transmitter; judged by the reporter checks")
+    tac_ok = len(tacs) <= 2
+    # Corroboration (v0.3.1). Each of the two signatures must be seen by at least two different devices, or by a
+    # licensed scanner. One device reporting a wrong PCI/TAC is a faulty or fabricated report, not a transmitter: on
+    # the training seeds, Sybil bursts framing a legitimate cell otherwise produced "two transmitters" evidence from
+    # their very first reports, before the reporter checks had evidence against them.
+    seen_by: dict = {}
+    for o in near + [{"device": r.device, "observer": r.observer_type, "pci": r.pci, "ch": ch, "tac": r.tac}]:
+        for key in (("p", o["pci"], o["ch"]), ("t", o["tac"])):
+            e = seen_by.setdefault(key, [set(), False])
+            e[0].add(o["device"]); e[1] = e[1] or o["observer"] == "external_scanner"
+
+    def corroborated(key) -> bool:
+        devs, scanner = seen_by.get(key, (set(), False))
+        return scanner or len(devs) >= 2
+
+    def conflict_ok(k1, k2) -> bool:   # a licensed scanner on either side is an independent instrument: enough
+        return seen_by.get(k1, (0, False))[1] or seen_by.get(k2, (0, False))[1] or (corroborated(k1) and corroborated(k2))
     for o in others:
         if not (r.located and o["lat"] is not None):
             continue
@@ -274,12 +302,15 @@ def duplicate_identity(r: Report, window, resid: float | None, rule_c: bool = Fa
         if d <= 1000:
             if (r.pci is not None and o["pci"] is not None and r.pci != o["pci"]) or \
                     (ch is not None and o["ch"] is not None and ch != o["ch"]):
+                if not conflict_ok(("p", r.pci, ch), ("p", o["pci"], o["ch"])):
+                    continue
                 if s < 0.9:
                     s = 0.9
                     why.append(f"{who} {d:.0f} m away saw the same cell id with PCI {o['pci']} / channel {o['ch']} "
                                f"(this report: PCI {r.pci} / channel {ch}): two transmitters claim one identity")
                 continue
-            if r.tac is not None and o["tac"] is not None and r.tac != o["tac"]:
+            if tac_ok and r.tac is not None and o["tac"] is not None and r.tac != o["tac"] \
+                    and conflict_ok(("t", r.tac), ("t", o["tac"])):
                 if s < 0.85:
                     s = 0.85
                     why.append(f"{who} {d:.0f} m away saw the same cell with TAC {o['tac']} (this report: {r.tac})")

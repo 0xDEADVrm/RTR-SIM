@@ -100,7 +100,11 @@ def test_duplicate_identity_rules():
     assert D.duplicate_identity(r, [{**scan[0], "t": 60}], None).available is False              # older than 30 s
     far = at(3000, 0)
     assert D.duplicate_identity(r, [{**scan[0], "lat": far[0], "lon": far[1]}], None).score == 0  # beyond 1 km
-    b = D.duplicate_identity(r, [_obs(95, "ue2", tac=99, lat=near[0], lon=near[1])], None)
+    # phone vs phone needs corroboration: ONE phone with another TAC is a faulty or fabricated report
+    assert D.duplicate_identity(r, [_obs(95, "ue2", tac=99, lat=near[0], lon=near[1])], None).score == 0
+    two = [_obs(95, "ue2", tac=99, lat=near[0], lon=near[1]), _obs(96, "ue3", tac=99, lat=near[0], lon=near[1]),
+           _obs(97, "ue4", tac=r.tac, lat=near[0], lon=near[1])]
+    b = D.duplicate_identity(r, two, None)
     assert b.score == pytest.approx(0.85) and "TAC 99" in b.reason
     # rule C (residual split) is OFF by default: sector main/side lobes produce two residual groups on legit cells
     split = [_obs(95, f"u{k}", resid=v, lat=at(20 * k, 0)[0], lon=at(20 * k, 0)[1])
@@ -108,6 +112,20 @@ def test_duplicate_identity_rules():
     assert D.duplicate_identity(rep(100, dev="u9"), split, -1.0).score == 0
     on = D.duplicate_identity(rep(100, dev="u9"), split, -1.0, rule_c=True)
     assert on.score == pytest.approx(0.85) and "two groups" in on.reason
+
+
+def test_duplicate_identity_ignores_a_framing_burst():
+    """v0.3.1 regression: a Sybil burst reports a LEGITIMATE cell's identity with random PCIs, from new, still-trusted
+    devices. Single uncorroborated PCIs, or three or more PCIs for one identity, are not 'two transmitters'."""
+    r = rep(100, dev="syb0", pci=317)
+    near = at(200, 0)
+    legit = [_obs(95 + k, f"ue{k}", pci=10, lat=near[0], lon=near[1]) for k in range(3)]
+    assert D.duplicate_identity(r, legit, None).score == 0                                  # one fabricated PCI
+    burst = legit + [_obs(98, f"syb{k}", pci=p, lat=near[0], lon=near[1]) for k, p in ((1, 268), (2, 12))]
+    out = D.duplicate_identity(r, burst, None)
+    assert not out.available and "incoherent" in out.reason                                 # 4 PCIs: incoherent
+    clone = legit + [_obs(98, "ue9", pci=317, lat=near[0], lon=near[1])]                    # a corroborated clone
+    assert D.duplicate_identity(r, clone, None).score == pytest.approx(0.9)
 
 
 def test_scanner_and_ue_overlap_through_the_engine():

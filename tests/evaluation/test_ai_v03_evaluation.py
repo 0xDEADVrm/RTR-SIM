@@ -46,10 +46,12 @@ def test_evaluate_reports_elevated_level_localization_and_compares(run):
     res, fusion = evaluate(seeds=range(31, 35), train=(31, 32), val=(33,), test=(34,), sim=SMALL, fit_fusion=False)
     assert res["data_kind"] == "simulator"
     assert {"by_scenario", "false_alarm_incidents"} <= set(res["incident_level_elevated"])
+    fr = res["incident_level_noisy_or"]["framing"]                      # v0.3.1: framed legitimate cells are counted
+    assert fr["poisoning_events"] >= 1 and 0 <= fr["framed_cell_alerted"] <= fr["poisoning_events"]
     loc = res["emitter_localization"]["test_seeds"][34]
     assert loc["cells"] > 0 and loc["median_error_m"] is not None and loc["mean_device_position_median_error_m"] is not None
     md = markdown(res)
-    assert "Emitter localization" in md and "Elevated level" in md
+    assert "Emitter localization" in md and "Elevated level" in md and "Framing:" in md
     same = json.loads(json.dumps(res, default=str))
     table = compare(same, same)
     assert "| high |" in table and "| elevated |" in table

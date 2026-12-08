@@ -119,6 +119,23 @@ def false_alarms(ds, incidents, *, level="high") -> dict:
             "reporter_integrity": sum(i["kind"] == "reporter_integrity" for i in fa)}
 
 
+def framing_alarms(ds, incidents, *, level="high") -> dict:
+    """Reporter-poisoning events whose FRAMED (legitimate) cell also got an infrastructure incident at >= level during
+    the event or within 5 minutes after it: the framing succeeded. false_alarms() leaves framed cells out, so without
+    this count a detector that helps the attacker frame a cell would be invisible in the evaluation (v0.3.1)."""
+    levels = {"elevated": ("elevated", "high"), "high": ("high",)}[level]
+    n = framed = 0
+    for ev in ds.events.itertuples(index=False):
+        if ev.label_class != REP:
+            continue
+        n += 1
+        c = int(json.loads(ev.params)["framed_cell_id"])
+        s, e = ev.start_ts.timestamp(), ev.label_end_ts.timestamp()
+        framed += any(i["kind"] == "infrastructure" and int(i["cell_id"]) == c and i["level"] in levels
+                      and s - 60 <= i["last_t"] and i["opened_t"] <= e + 300 for i in incidents)
+    return {"poisoning_events": n, "framed_cell_alerted": framed}
+
+
 def _thr(neg_scores, fpr):
     neg = np.sort(np.asarray(neg_scores, float))
     k = int(np.floor(fpr * len(neg)))
@@ -201,8 +218,11 @@ def evaluate(seeds=range(1, 9), train=(1, 2, 3, 4), val=(5, 6), test=(7, 8), *, 
 
     def incident_level(level):
         ev, fa = [], {"n": 0, "hours": 0.0, "infrastructure": 0, "reporter_integrity": 0, "on_benign_event_cells": 0}
+        fr = {"poisoning_events": 0, "framed_cell_alerted": 0}
         for s in test:
             ev += [{"seed": s, **e} for e in event_detection(data[s], runs[s][1], level=level)]
+            for k, v in framing_alarms(data[s], runs[s][1], level=level).items():
+                fr[k] += v
             f = false_alarms(data[s], runs[s][1], level=level)
             for k in ("n", "infrastructure", "reporter_integrity", "on_benign_event_cells"):
                 fa[k] += f[k]
@@ -215,7 +235,7 @@ def evaluate(seeds=range(1, 9), train=(1, 2, 3, 4), val=(5, 6), test=(7, 8), *, 
             b["detected"] += e["detected"]
             if e["latency_s"] is not None:
                 b["latencies_s"].append(e["latency_s"])
-        return {"events": ev, "by_scenario": by, "false_alarm_incidents": fa}
+        return {"events": ev, "by_scenario": by, "false_alarm_incidents": fa, "framing": fr}
 
     res["incident_level_noisy_or"] = {"level": "high (>= 0.7 and >= 2 independent elevated devices)",
                                       **incident_level("high"),
@@ -259,6 +279,11 @@ def markdown(res: dict) -> str:
               f"{fa['hours']:.1f} h ({fa['per_hour']}/h; infrastructure {fa['infrastructure']}, reporter "
               f"{fa['reporter_integrity']}); {fa['on_benign_event_cells']} of them on cells created by benign events (new sites, "
               f"maintenance re-tunes), which are genuinely new cells an analyst should verify.", ""]
+    if "framing" in inc:
+        fr = inc["framing"]
+        L += [f"Framing: the legitimate cell framed by a reporter-poisoning event also got a high infrastructure alert in "
+              f"{fr['framed_cell_alerted']} of {fr['poisoning_events']} events (lower is better; these are false alarms on a "
+              f"legitimate cell that the false-alert count above does not include).", ""]
     if "incident_level_elevated" in res:
         el = res["incident_level_elevated"]
         L += ["", "Elevated level (alert panel, noisy): " + ", ".join(
@@ -297,4 +322,7 @@ def compare(prev: dict, cur: dict) -> str:
                      f"{med(x['latencies_s']) if x else '-'} | {med(y['latencies_s']) if y else '-'} |")
         fa, fb = a["false_alarm_incidents"], b["false_alarm_incidents"]
         L.append(f"| {name} | false alerts | {fa['n']} | {fb['n']} | | |")
+        if "framing" in a and "framing" in b:
+            L.append(f"| {name} | framed cell alerted | {a['framing']['framed_cell_alerted']}/{a['framing']['poisoning_events']} | "
+                     f"{b['framing']['framed_cell_alerted']}/{b['framing']['poisoning_events']} | | |")
     return "\n".join(L) + "\n"

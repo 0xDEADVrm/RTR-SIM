@@ -1,5 +1,23 @@
 # Changelog
 
+## RTR-AI 0.3.1: framing fix — unreleased
+### Fixed
+- **`duplicate_identity` helped reporter-poisoning attacks frame a legitimate cell (bug introduced in 0.3.0).** Sybil
+  devices reporting a legitimate cell's identity with random PCIs are trusted in their first reports, so v0.3.0 read
+  their reports as "two transmitters claim one identity" and raised a HIGH infrastructure alert on the innocent cell:
+  on 8 of 8 simulator seeds plus the demo run (v0.2: 5 of 8, all on training/validation seeds). Found during a
+  live-replay dry run; the evaluation missed it because framed cells are excluded from the false-alert count.
+  The detector now requires (a) coherence: at most two PCI/channel (or TAC) signatures for one identity within
+  30 s and 1 km, and (b) corroboration: each signature seen by at least two devices, or a licensed scanner on either
+  side. Framed cells alerted on the test seeds: 2/2 -> 0/2; other seeds now match v0.2 exactly.
+### Added
+- Evaluation counts framing explicitly (`framing_alarms`, `"framing"` in the JSON, a "Framing:" line in the report,
+  and a row in `--compare`). Evidence `docs/evidence/rtr_ai_eval_v0.3.1.{json,md}`; fusion file refitted.
+### Measured (held-out test seeds 7–8)
+- Detection and latency identical to 0.3.0 at both levels; false high alerts 12 -> 12, false elevated 196 -> 194;
+  malicious PR-AUC 0.264 -> 0.269. Still true (pre-existing since v0.2): on 5 of the 6 training/validation seeds the
+  framed cell still gets a high alert from the identity/neighbour/anomaly detectors. Framing is not solved.
+
 ## RTR-AI 0.3.0, contracts 1.1.0 (UMTS), emitter localisation, scanner presets, KML — unreleased
 Scope unchanged: receive-only, no subscriber identities or content, alerts are evidence not proof, results on
 simulator data only, no 3GPP compliance claim. `tests/test_scope_policy.py` now also scans `rtr_ai/`, `rtr_live/kml.py`

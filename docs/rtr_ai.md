@@ -1,4 +1,4 @@
-# RTR-AI: real-time detection engine (v0.3.0)
+# RTR-AI: real-time detection engine (v0.3.1)
 
 RTR-AI scores every real phone report that RTR-LIVE stores, as it arrives, and groups suspicious reports into alerts
 an analyst can verify on the live map. The same code scores RTR-SIM runs offline, so it can be measured on held-out
@@ -41,7 +41,7 @@ phone (Termux) ── signed batch ──> RTR-LIVE ingest ──> observations 
 | spatial | report far outside the area where this cell is usually observed | GPS error, long-range edge coverage |
 | mobility | the observation centroid travels steadily in one direction across three windows (2.5 to 15 min), far compared with how spread out the observing devices are within each window; cells known since the deployment started need much stronger evidence; full weight only once it has fired twice in 3 min | devices travelling together |
 | downgrade | 4G/5G to 2G while other phones nearby stay on 4G/5G, with an unusually strong 2G signal; more confident when the phone stays held on 2G for consecutive reports. Since v0.3 also multi-hop chains within 5 minutes (NR→LTE→UMTS→GSM, +0.1 per extra hop, at most +0.2) and drops to UMTS (weaker base score 0.35). A direct LTE→GSM drop scores exactly as in v0.2 | coverage hole, outage, 2G-only setting |
-| duplicate_identity (v0.3) | within 30 s, another device (trusted reports only) sees the **same cell identity** with a different PCI/PSC or channel within 1 km (0.9), or a different TAC/LAC (0.85). A third rule, two clusters of the same identity separated by a large distance-corrected level gap, is implemented but **off by default** (`duplicate_rule_c`): on training seeds sector lobes of normal cells trigger it | neighbouring cells re-planned, data from mis-configured scanners |
+| duplicate_identity (v0.3) | within 30 s, another device (trusted reports only) sees the **same cell identity** with a different PCI/PSC or channel within 1 km (0.9), or a different TAC/LAC (0.85). Since v0.3.1 only when the identity shows at most two signatures and each is corroborated (two or more devices, or a licensed scanner): one phone with a wrong PCI, or a burst of random PCIs, is a reporter problem, not a second transmitter. A third rule, two clusters of the same identity separated by a large distance-corrected level gap, is implemented but **off by default** (`duplicate_rule_c`): on training seeds sector lobes of normal cells trigger it | neighbouring cells re-planned, data from mis-configured scanners |
 | overshadow (v0.3) | SINR or RSRQ collapses (≥ 7 dB SINR / ≥ 4 dB RSRQ below what this cell usually shows at the same RSRP) while the RSRP is normal or high, on ≥ 3 devices within 2 minutes (0.5 at 3, 0.7 at ≥ 4); a flag-type detector (it never fires alone at high) | interference, congestion, indoor reflections |
 | neighbours | neighbour list unlike the cell's established neighbourhood | indoor/floor change, re-planning |
 | signal | signal far above the cell's usual level. Since v0.3, when the cell has a published emitter fit (below), the level is compared with what the fitted path-loss model predicts **at this distance** (residual z-score, capped at 0.6) instead of the cell's overall level | standing next to a site, repeaters |
@@ -195,7 +195,17 @@ train seeds only) passes. Speed: about 0.48 ms per report, single thread (v0.2: 
 Small samples: 2 test events per attack type. Treat these as a working-system check, not precise rates. UMTS,
 multi-hop downgrade and timing-advance ranging are **not measured**: the simulator generates none of them.
 
+**v0.3.1 framing fix.** v0.3.0's duplicate-identity detector let a reporter-poisoning attack frame the legitimate
+cell (a high infrastructure alert on the innocent cell on both test seeds). Fixed in v0.3.1; evidence
+`docs/evidence/rtr_ai_eval_v0.3.1.{json,md}`: framed cell alerted 0 of 2 test events, every other number unchanged
+or marginally better (false elevated 196 → 194, malicious PR-AUC 0.264 → 0.269). The evaluation now reports framing
+explicitly, because framed cells are not in the false-alert count.
+
 ## 4. Limitations
+* **Framing is not solved.** On 5 of the 6 training/validation seeds (and in v0.2) the framed legitimate cell still
+  gets a high infrastructure alert from the identity, neighbour and anomaly evidence the Sybils fabricate before the
+  reporter checks catch them. Alerts carry the reporting devices: check for a simultaneous reporter-integrity alert
+  on the same cell before acting.
 
 * All numbers above are synthetic. They show the engine works on the scenarios RTR-SIM models; they do not show it
   works on real networks.
