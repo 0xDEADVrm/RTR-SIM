@@ -15,6 +15,7 @@ MODEL_FACING_COLUMNS = [
     "ss_rsrp_dbm", "ss_rsrq_db", "ss_sinr_db", "bandwidth_mhz", "timing_advance", "scs_khz", "band", "n_neighbours",
     "accuracy_m", "loc_missing", "freshness_s", "permission_status", "dt_prev_ms", "rrc_state",
     "ref_known", "ref_confidence", "dist_to_ref_m", "ref_recent_only",
+    "psc", "uarfcn", "rscp_dbm", "ecno_db",                       # contracts 1.1.0: UMTS
 ]
 EVAL_ONLY_COLUMNS = [
     "observation_id", "device_id", "source_id", "source_type", "collector_id", "device_model", "os_version",
@@ -22,6 +23,7 @@ EVAL_ONLY_COLUMNS = [
     "clock_quality", "device_monotonic_ns", "device_boot_id", "dt_basis", "latitude", "longitude", "cell_id", "mcc", "mnc", "lac",
     "battery_pct", "thermal_status", "schema_version", "batch_id", "missing_reasons", "device_class",
     "android_version", "api_level", "quarantined",
+    "observer_type", "location_source",                          # contracts 1.1.0: provenance of the observation
 ]
 KEY_COLUMNS = ["record_key"]
 FIELD_ROLES = {**{c: "model_facing" for c in MODEL_FACING_COLUMNS}, **{c: "eval_only" for c in EVAL_ONLY_COLUMNS},
@@ -76,10 +78,12 @@ def flatten(rec: MeasurementRecord) -> dict:
         "dt_basis": t.dt_basis, "technology": r.technology, "mcc": r.mcc, "mnc": r.mnc, "tac": r.tac, "lac": r.lac,
         "cell_id": r.cell_id, "pci": r.pci, "earfcn": r.earfcn, "arfcn": r.arfcn, "nrarfcn": r.nrarfcn,
         "bandwidth_mhz": r.bandwidth_mhz, "timing_advance": r.timing_advance, "scs_khz": r.scs_khz, "band": r.band,
+        "psc": r.psc, "uarfcn": r.uarfcn, "rscp_dbm": m.rscp_dbm, "ecno_db": m.ecno_db,
         "rsrp_dbm": m.rsrp_dbm, "rsrq_db": m.rsrq_db, "rssnr_db": m.rssnr_db, "rssi_dbm": m.rssi_dbm,
         "ss_rsrp_dbm": m.ss_rsrp_dbm, "ss_rsrq_db": m.ss_rsrq_db, "ss_sinr_db": m.ss_sinr_db,
         "latitude": loc.latitude if loc else None, "longitude": loc.longitude if loc else None,
         "accuracy_m": loc.accuracy_m if loc else None, "loc_missing": 0 if loc else 1,
+        "location_source": loc.location_source if loc else None, "observer_type": p.observer_type,
         "n_neighbours": len(rec.neighbours), "source_type": p.source_type, "source_id": p.source_id,
         "collector_id": p.collector_id, "device_model": p.device_model, "os_version": p.os_version,
         "app_version": p.app_version, "sensor_confidence": p.sensor_confidence, "trust_note": p.trust_note,

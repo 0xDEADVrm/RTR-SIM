@@ -120,6 +120,7 @@ class RefHit:
     lat: float | None
     lon: float | None
     source: str | None
+    range_m: int | None = None
 
 
 def lookup(conn, technology: str, mcc: str, mnc: str, cell_id: int, area: int | None, recent_days: int = 30) -> RefHit:
@@ -133,4 +134,4 @@ def lookup(conn, technology: str, mcc: str, mnc: str, cell_id: int, area: int | 
     best = sorted(rows, key=lambda r: (r["source"] != "operator", -(r["samples"] or 0)))[0]
     conf, recent = reference_confidence(best["samples"], best["changeable"], best["created_s"], best["updated_s"],
                                         best["source"], recent_days=recent_days)
-    return RefHit(1, conf, int(recent), best["lat"], best["lon"], best["source"])
+    return RefHit(1, conf, int(recent), best["lat"], best["lon"], best["source"], best["range_m"])

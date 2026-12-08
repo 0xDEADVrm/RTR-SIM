@@ -16,6 +16,8 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
+from typing import Literal
+
 from pydantic import BaseModel, Field, ValidationError
 
 from rtr_contracts.measurement import (Collection, Location, MeasurementRecord, Measurements, Provenance, Radio,
@@ -37,6 +39,10 @@ class ColumnMapping(BaseModel):
     columns: dict[str, str] = Field(default_factory=dict)       # contract field -> file column
     constants: dict[str, str | int | float] = Field(default_factory=dict)
     trust_note: str = TRUST_NOTE
+    observer_type: Literal["operator", "external_scanner"] = "operator"   # who observed the air for this file
+    location_source: Literal["gps", "network", "fused", "unknown"] | None = None   # how the file's positions were obtained
+    hex_columns: list[str] = Field(default_factory=list)     # contract fields whose file values are hexadecimal
+    scale: dict[str, dict[str, float]] = Field(default_factory=dict)   # field -> {"mul": a, "add": b}: value*a + b
 
     @classmethod
     def load(cls, path: str | Path) -> "ColumnMapping":
@@ -58,9 +64,13 @@ RANGES = {  # field -> (lo, hi, integer)
     "rsrp_dbm": (-144, -44, False), "rsrq_db": (-34, 3, False), "rssnr_db": (-20, 30, False), "rssi_dbm": (-120, -25, False),
     "ss_rsrp_dbm": (-156, -31, False), "ss_rsrq_db": (-43, 20, False), "ss_sinr_db": (-23, 40, False),
     "latitude": (-90, 90, False), "longitude": (-180, 180, False), "accuracy_m": (0.01, 1e6, False),
+    "psc": (0, 511, True), "uarfcn": (0, 16383, True), "rscp_dbm": (-120, -24, False), "ecno_db": (-24, 1, False),
 }
-RADIO_FIELDS = {"tac", "lac", "cell_id", "pci", "earfcn", "arfcn", "nrarfcn", "band", "bandwidth_mhz", "timing_advance"}
-MEAS_FIELDS = {"rsrp_dbm", "rsrq_db", "rssnr_db", "rssi_dbm", "ss_rsrp_dbm", "ss_rsrq_db", "ss_sinr_db"}
+RADIO_FIELDS = {"tac", "lac", "cell_id", "pci", "earfcn", "arfcn", "nrarfcn", "band", "bandwidth_mhz", "timing_advance",
+                "psc", "uarfcn"}
+MEAS_FIELDS = {"rsrp_dbm", "rsrq_db", "rssnr_db", "rssi_dbm", "ss_rsrp_dbm", "ss_rsrq_db", "ss_sinr_db", "rscp_dbm", "ecno_db"}
+TECH_ALIASES = {"GSM": "GSM", "2G": "GSM", "UMTS": "UMTS", "WCDMA": "UMTS", "3G": "UMTS", "LTE": "LTE", "4G": "LTE",
+                "NR": "NR", "5G": "NR", "NR5G": "NR", "NR5G-SA": "NR"}
 
 
 def _ts(value: str, m: ColumnMapping) -> datetime:
@@ -101,15 +111,37 @@ class GenericCSVParser(MeasurementFileParser):
             except ValidationError as e:
                 yield i, f"contract validation failed: {e.errors()[0]['loc']}: {e.errors()[0]['msg']}"[:300]
 
+    def _raw(self, row: dict, f: str, reasons: dict):
+        """File value with the mapping's base and linear scale applied. A value that is not valid hex (for a hex
+        column) is rejected with reason not_hex; a non-numeric value for a scaled column is passed on so `clean`
+        rejects it with a reason."""
+        v = self._get(row, f)
+        if v is None or str(v).strip() == "":
+            return v
+        if f in self.m.hex_columns:
+            try:
+                v = int(str(v).strip().removeprefix("0x").removeprefix("0X"), 16)
+            except ValueError:
+                reasons[f] = "not_hex"
+                return None
+        if f in self.m.scale:
+            try:
+                k = self.m.scale[f]
+                v = float(v) * k.get("mul", 1.0) + k.get("add", 0.0)
+            except (TypeError, ValueError):
+                return v
+        return v
+
     def _record(self, row: dict, i: int, source_id: str, batch_id: str) -> MeasurementRecord:
         reasons: dict[str, str] = {}
-        tech = str(self._get(row, "technology") or "").strip().upper()
-        if tech not in ("GSM", "LTE", "NR"):
-            raise ValueError(f"technology '{tech}' not GSM/LTE/NR")
+        raw = str(self._get(row, "technology") or "").strip().upper()
+        tech = TECH_ALIASES.get(raw)
+        if tech is None:
+            raise ValueError(f"technology '{raw}' not GSM/UMTS/LTE/NR")
         vals = {}
         for f, (lo, hi, integer) in RANGES.items():
             if f in self.m.columns or f in self.m.constants:
-                vals[f] = clean(self._get(row, f), lo, hi, f, reasons, integer=integer)
+                vals[f] = clean(self._raw(row, f, reasons), lo, hi, f, reasons, integer=integer)
         mcc, mnc = str(self._get(row, "mcc") or "").strip(), str(self._get(row, "mnc") or "").strip()
         if vals.get("cell_id") is None:
             raise ValueError("cell_id missing")
@@ -117,7 +149,8 @@ class GenericCSVParser(MeasurementFileParser):
         dev = (row.get(self.m.device_id_column) if self.m.device_id_column else None) or f"opfile:{source_id}"
         loc = None
         if vals.get("latitude") is not None and vals.get("longitude") is not None:
-            loc = Location(latitude=vals["latitude"], longitude=vals["longitude"], accuracy_m=vals.get("accuracy_m") or 50.0)
+            loc = Location(latitude=vals["latitude"], longitude=vals["longitude"], accuracy_m=vals.get("accuracy_m") or 50.0,
+                           location_source=self.m.location_source)
             if vals.get("accuracy_m") is None:
                 reasons["accuracy_m"] = "not_in_file_assumed_50m"
         return MeasurementRecord(
@@ -129,4 +162,4 @@ class GenericCSVParser(MeasurementFileParser):
             location=loc,
             collection=Collection(source="OPERATOR_FILE", schema_version="1.0", missing_reasons=reasons),
             provenance=Provenance(source_type="operator_file", source_id=source_id, collector_id=self.m.name[:64],
-                                  trust_note=self.m.trust_note[:200]))
+                                  trust_note=self.m.trust_note[:240], observer_type=self.m.observer_type))

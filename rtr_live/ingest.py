@@ -252,10 +252,19 @@ class Ingestor:
                 if row["latitude"] is not None:
                     row["latitude"], row["longitude"] = round(row["latitude"], dec), round(row["longitude"], dec)
                 ref = reference.lookup(c, rec.radio.technology, rec.radio.mcc, rec.radio.mnc, rec.radio.cell_id,
-                                       rec.radio.tac if rec.radio.technology != "GSM" else rec.radio.lac, self.s.ref_recent_days)
+                                       rec.radio.lac if rec.radio.technology in ("GSM", "UMTS") else rec.radio.tac,
+                                       self.s.ref_recent_days)
                 row.update(ref_known=ref.known, ref_confidence=ref.confidence, ref_recent_only=ref.recent_only, ref_source=ref.source,
                            dist_to_ref_m=round(reference.haversine_m(rec.location.latitude, rec.location.longitude, ref.lat, ref.lon), 1)
                            if (ref.known and rec.location is not None and ref.lat is not None) else None)
+                if rec.location is None and self.s.cell_db_fallback and ref.known and ref.lat is not None:
+                    # Coarse position = the serving cell's catalogued position, accuracy = its catalogued range. Tagged so
+                    # nothing treats it as a measurement: loc_missing stays 1 and RTR-AI ignores it (no circular evidence).
+                    mr = json.loads(row["missing_reasons"] or "{}")
+                    mr["location"] = "cell_database_fallback"
+                    row.update(latitude=round(ref.lat, dec), longitude=round(ref.lon, dec),
+                               accuracy_m=float(max(ref.range_m or 1000, 100)), location_source="cell_database",
+                               missing_reasons=json.dumps(mr, sort_keys=True))
                 quarantined = int(dt is not None and dt < self.s.min_report_interval_ms)
                 row.update(batch_id=batch_id, quarantined=quarantined)
                 cur = c.execute(f"INSERT INTO observations({', '.join(OBS_COLUMNS)}) VALUES({', '.join('?' * len(OBS_COLUMNS))})",
@@ -277,7 +286,8 @@ class Ingestor:
                 published.append({"record_key": rk, **{k: row[k] for k in (
                     "device_id", "technology", "mcc", "mnc", "cell_id", "pci", "tac", "rsrp_dbm", "rsrq_db", "rssi_dbm",
                     "ss_rsrp_dbm", "latitude", "longitude", "accuracy_m", "timestamp_utc", "ingest_epoch_ms", "source_type",
-                    "ref_known", "ref_confidence", "dist_to_ref_m", "quarantined", "n_neighbours", "clock_quality")}})
+                    "ref_known", "ref_confidence", "dist_to_ref_m", "quarantined", "n_neighbours", "clock_quality",
+                    "location_source", "observer_type", "psc", "rscp_dbm")}})
             status = "accepted" if rej == 0 else ("partial" if acc or dup_obs else "rejected")
             c.execute("INSERT INTO raw_batches VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                       (batch_id, source_id, device_id, received, sha, content_sha or sha,

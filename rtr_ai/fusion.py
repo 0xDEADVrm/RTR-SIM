@@ -14,11 +14,13 @@ from pathlib import Path
 
 import numpy as np
 
-INFRA = ("reference", "new_cell", "identity", "spatial", "mobility", "downgrade", "neighbours", "signal", "anomaly")
+INFRA = ("reference", "new_cell", "identity", "spatial", "mobility", "downgrade", "neighbours", "signal", "anomaly",
+         "duplicate_identity", "overshadow")
 REPORTER = ("reporter",)
 WEIGHTS = {"reference": 0.55, "new_cell": 0.45, "identity": 0.9, "spatial": 0.6, "mobility": 0.85, "downgrade": 0.9,
-           "neighbours": 0.4, "signal": 0.35, "anomaly": 0.5, "reporter": 1.0}
-FUSION_VERSION = "rtr-ai-fusion-1"
+           "neighbours": 0.4, "signal": 0.35, "anomaly": 0.5, "reporter": 1.0,
+           "duplicate_identity": 0.9, "overshadow": 0.4}
+FUSION_VERSION = "rtr-ai-fusion-2"          # 2: + duplicate_identity, overshadow (older fusion files are refused)
 
 
 def noisy_or(ev: dict, names, weights=WEIGHTS) -> float:

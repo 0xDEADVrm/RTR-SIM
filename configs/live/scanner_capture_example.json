@@ -25,5 +25,6 @@
     "lac": "lac"
   },
   "constants": {},
-  "trust_note": "external RF survey capture from separately operated, licensed receive-only equipment; treated as an independent observer (may itself observe an anomaly), NOT operator ground truth and NOT a rogue-cell label"
+  "trust_note": "external RF survey capture from separately operated, licensed receive-only equipment; treated as an independent observer (may itself observe an anomaly), NOT operator ground truth and NOT a rogue-cell label",
+  "observer_type": "external_scanner"
 }

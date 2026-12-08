@@ -160,6 +160,25 @@
           "title": "Latitude",
           "type": "number"
         },
+        "location_source": {
+          "anyOf": [
+            {
+              "enum": [
+                "gps",
+                "network",
+                "fused",
+                "cell_database",
+                "unknown"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Location Source"
+        },
         "longitude": {
           "maximum": 180,
           "minimum": -180,
@@ -178,6 +197,34 @@
     "Measurements": {
       "additionalProperties": false,
       "properties": {
+        "ecno_db": {
+          "anyOf": [
+            {
+              "maximum": 1,
+              "minimum": -24,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Ecno Db"
+        },
+        "rscp_dbm": {
+          "anyOf": [
+            {
+              "maximum": -24,
+              "minimum": -120,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rscp Dbm"
+        },
         "rsrp_dbm": {
           "anyOf": [
             {
@@ -338,6 +385,34 @@
           "default": null,
           "title": "Pci"
         },
+        "psc": {
+          "anyOf": [
+            {
+              "maximum": 511,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Psc"
+        },
+        "rscp_dbm": {
+          "anyOf": [
+            {
+              "maximum": -24,
+              "minimum": -120,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Rscp Dbm"
+        },
         "rsrp_dbm": {
           "anyOf": [
             {
@@ -411,11 +486,26 @@
         "technology": {
           "enum": [
             "GSM",
+            "UMTS",
             "LTE",
             "NR"
           ],
           "title": "Technology",
           "type": "string"
+        },
+        "uarfcn": {
+          "anyOf": [
+            {
+              "maximum": 16383,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Uarfcn"
         }
       },
       "required": [
@@ -466,6 +556,24 @@
           "default": null,
           "title": "Device Model"
         },
+        "observer_type": {
+          "anyOf": [
+            {
+              "enum": [
+                "ue",
+                "external_scanner",
+                "operator",
+                "simulator"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Observer Type"
+        },
         "os_version": {
           "anyOf": [
             {
@@ -511,7 +619,7 @@
         "trust_note": {
           "anyOf": [
             {
-              "maxLength": 200,
+              "maxLength": 240,
               "type": "string"
             },
             {
@@ -646,6 +754,20 @@
           "default": null,
           "title": "Pci"
         },
+        "psc": {
+          "anyOf": [
+            {
+              "maximum": 511,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Psc"
+        },
         "scs_khz": {
           "anyOf": [
             {
@@ -682,6 +804,7 @@
         "technology": {
           "enum": [
             "GSM",
+            "UMTS",
             "LTE",
             "NR"
           ],
@@ -701,6 +824,20 @@
           ],
           "default": null,
           "title": "Timing Advance"
+        },
+        "uarfcn": {
+          "anyOf": [
+            {
+              "maximum": 16383,
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Uarfcn"
         }
       },
       "required": [
@@ -911,11 +1048,13 @@
     "dt_basis": "eval_only",
     "dt_prev_ms": "model_facing",
     "earfcn": "model_facing",
+    "ecno_db": "model_facing",
     "freshness_s": "model_facing",
     "ingest_epoch_ms": "eval_only",
     "lac": "eval_only",
     "latitude": "eval_only",
     "loc_missing": "model_facing",
+    "location_source": "eval_only",
     "longitude": "eval_only",
     "mcc": "eval_only",
     "missing_reasons": "eval_only",
@@ -923,15 +1062,18 @@
     "n_neighbours": "model_facing",
     "nrarfcn": "model_facing",
     "observation_id": "eval_only",
+    "observer_type": "eval_only",
     "os_version": "eval_only",
     "pci": "model_facing",
     "permission_status": "model_facing",
+    "psc": "model_facing",
     "quarantined": "eval_only",
     "record_key": "key",
     "ref_confidence": "model_facing",
     "ref_known": "model_facing",
     "ref_recent_only": "model_facing",
     "rrc_state": "model_facing",
+    "rscp_dbm": "model_facing",
     "rsrp_dbm": "model_facing",
     "rsrq_db": "model_facing",
     "rssi_dbm": "model_facing",
@@ -949,7 +1091,8 @@
     "thermal_status": "eval_only",
     "timestamp_utc": "eval_only",
     "timing_advance": "model_facing",
-    "trust_note": "eval_only"
+    "trust_note": "eval_only",
+    "uarfcn": "model_facing"
   },
-  "x-contracts-version": "1.0.0"
+  "x-contracts-version": "1.1.0"
 }

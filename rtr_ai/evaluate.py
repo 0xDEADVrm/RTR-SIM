@@ -39,7 +39,31 @@ def run_engine(ds, cfg: EngineConfig | None = None, fusion: LearnedFusion | None
     df = pd.DataFrame(rows, columns=["observation_id", "t", "technology", "cell_id", "risk", "integrity"])
     df["X"] = list(X)
     incs = [i.to_dict() for i in eng.incidents.history]
-    return df, incs, {"reports": len(reps), "ms_per_report": 1e3 * dt / max(len(reps), 1), **eng.status()}
+    return df, incs, {"reports": len(reps), "ms_per_report": 1e3 * dt / max(len(reps), 1), **eng.status(),
+                      "emitters": eng.emitters()}
+
+
+def emitter_localization(ds, emitters) -> dict:
+    """Evaluation only: distance between each estimated transmitter and the TRUE position of legitimate cells from
+    ground truth (never visible to the engine), next to the v0.2 map marker (mean device position)."""
+    from .geo import dist_m
+    ct = ds.cells_truth[(ds.cells_truth.role == "legit")].drop_duplicates("cell_id").set_index("cell_id")
+    lat0, lon0 = ds.config.origin_lat, ds.config.origin_lon
+    obs = ds.observations[ds.observations.accuracy_m <= 500]
+    cen = obs.groupby("cell_id")[["latitude", "longitude"]].mean()
+    est, base = [], []
+    for e in emitters:
+        cid = int(e["cell_id"])
+        if cid not in ct.index:
+            continue
+        t = ct.loc[cid]
+        tl, tn = lat0 + t.y_m / 111_320.0, lon0 + t.x_m / (111_320.0 * np.cos(np.radians(lat0)))
+        est.append(dist_m(e["est_tx_lat"], e["est_tx_lon"], tl, tn))
+        if cid in cen.index:
+            base.append(dist_m(cen.loc[cid].latitude, cen.loc[cid].longitude, tl, tn))
+    q = (lambda v, p: round(float(np.percentile(v, p)), 1) if v else None)
+    return {"cells": len(est), "median_error_m": q(est, 50), "p90_error_m": q(est, 90),
+            "mean_device_position_median_error_m": q(base, 50), "mean_device_position_p90_error_m": q(base, 90)}
 
 
 def join_labels(df, ds):
@@ -175,26 +199,34 @@ def evaluate(seeds=range(1, 9), train=(1, 2, 3, 4), val=(5, 6), test=(7, 8), *, 
         m["per_scenario"] = per
         res["report_level"][name] = m
 
-    ev, fa = [], {"n": 0, "hours": 0.0, "infrastructure": 0, "reporter_integrity": 0, "on_benign_event_cells": 0}
-    for s in test:
-        ev += [{"seed": s, **e} for e in event_detection(data[s], runs[s][1], level="high")]
-        f = false_alarms(data[s], runs[s][1], level="high")
-        fa["n"] += f["n"]
-        fa["infrastructure"] += f["infrastructure"]
-        fa["reporter_integrity"] += f["reporter_integrity"]
-        fa["on_benign_event_cells"] += f["on_benign_event_cells"]
-        fa["hours"] += (data[s].observations.timestamp.max() - data[s].observations.timestamp.min()).total_seconds() / 3600
-    fa["per_hour"] = round(fa["n"] / max(fa["hours"], 1e-9), 3)
-    by = {}
-    for e in ev:
-        b = by.setdefault(e["scenario"], {"events": 0, "detected": 0, "latencies_s": []})
-        b["events"] += 1
-        b["detected"] += e["detected"]
-        if e["latency_s"] is not None:
-            b["latencies_s"].append(e["latency_s"])
+    def incident_level(level):
+        ev, fa = [], {"n": 0, "hours": 0.0, "infrastructure": 0, "reporter_integrity": 0, "on_benign_event_cells": 0}
+        for s in test:
+            ev += [{"seed": s, **e} for e in event_detection(data[s], runs[s][1], level=level)]
+            f = false_alarms(data[s], runs[s][1], level=level)
+            for k in ("n", "infrastructure", "reporter_integrity", "on_benign_event_cells"):
+                fa[k] += f[k]
+            fa["hours"] += (data[s].observations.timestamp.max() - data[s].observations.timestamp.min()).total_seconds() / 3600
+        fa["per_hour"] = round(fa["n"] / max(fa["hours"], 1e-9), 3)
+        by = {}
+        for e in ev:
+            b = by.setdefault(e["scenario"], {"events": 0, "detected": 0, "latencies_s": []})
+            b["events"] += 1
+            b["detected"] += e["detected"]
+            if e["latency_s"] is not None:
+                b["latencies_s"].append(e["latency_s"])
+        return {"events": ev, "by_scenario": by, "false_alarm_incidents": fa}
+
     res["incident_level_noisy_or"] = {"level": "high (>= 0.7 and >= 2 independent elevated devices)",
-                                      "events": ev, "by_scenario": by, "false_alarm_incidents": fa,
+                                      **incident_level("high"),
                                       "note": "incidents use the default noisy-OR fusion (what ships live)"}
+    res["incident_level_elevated"] = {"level": "elevated (>= 0.5): what an analyst sees in the alert panel; noisy",
+                                      **incident_level("elevated")}
+    loc = [emitter_localization(data[s], runs[s][2]["emitters"]) for s in test]
+    cells = sum(x["cells"] for x in loc)
+    res["emitter_localization"] = {"test_seeds": {s: x for s, x in zip(test, loc)}, "cells": cells,
+                                   "note": "evaluation only: estimated transmitter vs ground-truth site position "
+                                           "(sector antennas; RSRP only, the simulator emits no timing advance)"}
     res["throughput"] = {s: {"reports": runs[s][2]["reports"], "ms_per_report": round(runs[s][2]["ms_per_report"], 3)}
                          for s in seeds}
     return res, fusion
@@ -227,6 +259,18 @@ def markdown(res: dict) -> str:
               f"{fa['hours']:.1f} h ({fa['per_hour']}/h; infrastructure {fa['infrastructure']}, reporter "
               f"{fa['reporter_integrity']}); {fa['on_benign_event_cells']} of them on cells created by benign events (new sites, "
               f"maintenance re-tunes), which are genuinely new cells an analyst should verify.", ""]
+    if "incident_level_elevated" in res:
+        el = res["incident_level_elevated"]
+        L += ["", "Elevated level (alert panel, noisy): " + ", ".join(
+            f"{sc} {b['detected']}/{b['events']}" for sc, b in sorted(el["by_scenario"].items())) +
+              f"; false elevated alerts {el['false_alarm_incidents']['n']} in {el['false_alarm_incidents']['hours']:.1f} h.", ""]
+    if "emitter_localization" in res:
+        L += ["## Emitter localization (evaluation against simulator truth)", "",
+              "| test seed | cells | median error | 90th pct | mean device position median | 90th pct |", "|---|---|---|---|---|---|"]
+        for sd, x in res["emitter_localization"]["test_seeds"].items():
+            L.append(f"| {sd} | {x['cells']} | {x['median_error_m']} m | {x['p90_error_m']} m | "
+                     f"{x['mean_device_position_median_error_m']} m | {x['mean_device_position_p90_error_m']} m |")
+        L += ["", res["emitter_localization"]["note"] + ".", ""]
     if "learned_fusion" in res:
         L += [f"Learned fusion S9 fit-on-train-only check: {res['learned_fusion']['S9_fit_on_train_only']}. "
               f"{res['learned_fusion']['warning']}.", ""]
@@ -234,3 +278,23 @@ def markdown(res: dict) -> str:
     L += [f"Engine throughput: {np.mean([v['ms_per_report'] for v in tp.values()]):.2f} ms per report "
           f"(single thread, all detectors + Isolation Forest).", ""]
     return "\n".join(L)
+
+
+def compare(prev: dict, cur: dict) -> str:
+    """Per-scenario change between two evaluation results of the same setup (e.g. v0.2 evidence vs v0.3)."""
+    if prev.get("simulator") != cur.get("simulator") or prev.get("split") != cur.get("split"):
+        return "Not comparable: the simulator settings or the split differ."
+    L = ["| level | scenario | before: detected | after: detected | before: median latency | after: median latency |",
+         "|---|---|---|---|---|---|"]
+    for key, name in (("incident_level_noisy_or", "high"), ("incident_level_elevated", "elevated")):
+        a, b = prev.get(key), cur.get(key)
+        if a is None or b is None:
+            continue
+        for sc in sorted(set(a["by_scenario"]) | set(b["by_scenario"])):
+            x, y = a["by_scenario"].get(sc), b["by_scenario"].get(sc)
+            med = (lambda v: f"{np.median(v):.0f} s" if v else "-")
+            L.append(f"| {name} | {sc} | {x['detected']}/{x['events'] if x else '-'} | {y['detected']}/{y['events'] if y else '-'} | "
+                     f"{med(x['latencies_s']) if x else '-'} | {med(y['latencies_s']) if y else '-'} |")
+        fa, fb = a["false_alarm_incidents"], b["false_alarm_incidents"]
+        L.append(f"| {name} | false alerts | {fa['n']} | {fb['n']} | | |")
+    return "\n".join(L) + "\n"

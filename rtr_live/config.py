@@ -23,6 +23,8 @@ class Settings:
     ref_recent_days: int = 30                    # reference cells first seen this recently are "recent only"
     sse_queue_size: int = 1000
     store_raw_body: bool = True                  # raw batch bytes kept append-only for provenance / re-processing
+    cell_db_fallback: bool = False               # no GPS in a report: store the reference cell's catalogued position,
+                                                 # tagged location_source="cell_database" (coarse; ignored by RTR-AI)
     # ---- RTR-AI (real-time scoring of every stored report) ----
     ai_enabled: bool = True
     ai_sources: str = "android_ue,operator_file"  # simulator replays are not scored unless listed here

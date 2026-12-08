@@ -1,5 +1,54 @@
 # Changelog
 
+## RTR-AI 0.3.0, contracts 1.1.0 (UMTS), emitter localisation, scanner presets, KML — unreleased
+Scope unchanged: receive-only, no subscriber identities or content, alerts are evidence not proof, results on
+simulator data only, no 3GPP compliance claim. `tests/test_scope_policy.py` now also scans `rtr_ai/`, `rtr_live/kml.py`
+and every file in `configs/live/`. Simulator untouched (golden hashes unchanged).
+### Added
+- `duplicate_identity` detector: the same cell identity seen within 30 s by another device (trusted reports only) with a
+  different PCI/PSC or channel within 1 km (0.9) or a different TAC/LAC (0.85). A level-split rule exists but is off
+  by default (`EngineConfig.duplicate_rule_c`): on training seeds it fired on normal sector lobes.
+- `overshadow` detector (flag type): SINR/RSRQ collapse against the cell's RSRP-conditioned baseline with normal or
+  high RSRP, on ≥ 3 devices in 2 minutes.
+- Emitter localisation (`rtr_ai/geo.py`): bounded Gauss-Newton/Levenberg-Marquardt fit of a log-distance model with
+  Huber weights, path-loss prior and TA rings (LTE 78.12 m/unit, NR scaled by subcarrier spacing, GSM 553.5 m), from
+  trusted low-risk reports only; published only when well supported (`offset_ratio ≤ 1`, `pos_sigma_m ≤ 100`).
+  Exposed as `est_tx_lat`, `est_tx_lon`, `fit_rmse_m`, `pos_sigma_m`, `n_points`, `n_ta` in the new `ai_cells` table,
+  `/cells.geojson` (`estimated_emitter` points, `emitter_link` lines) and on the map. Held-out test seeds: median error
+  78 m / 77 m vs 182 m / 195 m for the device centroid.
+- Signal detector: distance-conditioned residual against the published fit (falls back to the v0.2 z-score).
+- Downgrade: multi-hop chains NR→LTE→UMTS→GSM within 5 minutes (+0.1 per extra hop, max +0.2); drops to UMTS (0.35).
+  A direct LTE→GSM drop scores exactly as in v0.2.
+- `measurement_v1` 1.1.0 (additive): technology `UMTS` with `psc`, `uarfcn`, `rscp_dbm`, `ecno_db` (LAC only; TAC/PCI/
+  EARFCN rejected); `observer_type` (`ue` / `operator` / `external_scanner`) and `location_source` as eval-only
+  provenance. 1.0.0 payloads accepted unchanged; databases gain the new columns automatically on open.
+- Termux adapter and operator-file path normalise WCDMA instead of dropping it. Operator-file mappings gain
+  `observer_type`, `location_source`, `hex_columns` and `scale`.
+- Scanner presets `configs/live/scanner_quectel_qeng.json` (Quectel engineering-mode logs; TAC base and SINR scale
+  must be verified per module, see the preset comment) and `scanner_sdr_cell_scan.json` (neutral layout for SDR cell
+  scanners). Both only read CSV files written by separately operated, licensed receive-only equipment.
+- `RTR_LIVE_CELL_DB_FALLBACK` (off by default): reference position for unlocated reports, tagged
+  `location_source="cell_database"`, still counted as location-missing, ignored by mobility/spatial detectors,
+  centroids and KML.
+- `rtr_live export-kml`: estimated transmitters, observed cells (centroid + spread circle, not a sector), alerts,
+  mobile-rogue tracks.
+- `rtr_ai evaluate-sim --compare PREV.json --name STEM`; elevated-level event detection; emitter-localisation
+  evaluation (ground truth used in evaluation only). Evidence `docs/evidence/rtr_ai_eval_v0.3.{json,md}`.
+- Tests: `tests/ai/test_v03_detectors.py`, `tests/live/test_contracts_v11.py`, `tests/live/test_v03_live.py`,
+  `tests/evaluation/test_ai_v03_evaluation.py` (S8 causality per new detector). 485 passed, 1 skipped.
+### Changed
+- Fusion version `rtr-ai-fusion-2` (two new detector inputs); the simulator-calibrated fusion file was refitted and
+  v0.2 fusion files are refused with a clear error.
+- `/cells.geojson` reads the engine's cell table when RTR-AI is on; cell-database positions never move centroids.
+### Measured (held-out test seeds 7–8, simulator only, 2 events per type)
+- Evasive clone: **unchanged** vs v0.2: high 1/2 at 218 s, elevated 2/2 at 12 s and 218 s; camped reports flagged
+  18.1% → 19.8%. v0.3 does not close the evasive-clone gap.
+- Mobile rogue 1/2 → 2/2 at high level, but the extra detection is marginal (peak 0.704 vs 0.70) and came from v0.2
+  detectors: treat as noise. Other attacks unchanged. False high alerts 12 → 12; false elevated 196 → 196.
+- Throughput 0.39 → 0.48 ms per report.
+### Not measured
+- UMTS, multi-hop downgrade and TA ranging (the simulator generates none); scanner presets against real exports.
+
 ## Scope policy, RTR-AI 0.2.0, external captures, real-data evaluation — unreleased
 ### Added
 - `SECURITY.md`: the five scope guarantees as explicit policy (receive-only; no IMSI/IMEI/MSISDN/SMS/calls; alerts

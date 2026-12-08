@@ -5,7 +5,7 @@ import math
 from collections import Counter, deque
 from dataclasses import dataclass, field
 
-from .geo import to_xy
+from .geo import EmitterFit, fit_emitter, from_xy, ta_range, to_xy
 
 
 @dataclass
@@ -40,6 +40,10 @@ class Report:
     quarantined: bool = False
     clock_quality: str = "unknown"
     neighbours: list[Neighbour] = field(default_factory=list)
+    observer_type: str | None = None   # "ue" | "external_scanner" | "operator" | "simulator"
+    loc_source: str | None = None      # "cell_database" = coarse catalogue position, never used by the engine
+    timing_advance: int | None = None
+    scs_khz: int | None = None
 
     @property
     def cell(self) -> tuple:
@@ -47,7 +51,10 @@ class Report:
 
     @property
     def located(self) -> bool:
-        return self.lat is not None and self.lon is not None and self.acc is not None and self.acc <= 500
+        """A measured device position. A cell-database fallback is the cell's own catalogued position, so it is never
+        treated as located (it would make location-based detectors circular, e.g. mobility or emitter fitting)."""
+        return (self.lat is not None and self.lon is not None and self.acc is not None and self.acc <= 500
+                and self.loc_source != "cell_database")
 
 
 class Welford:
@@ -88,6 +95,15 @@ class CellProfile:
         self.nb_pci = Counter()
         self.nb_reports = 0
         self.mob_fires: deque = deque(maxlen=32)     # times the mobility detector fired for this cell (persistence)
+        # emitter localisation: trusted located reports, refitted periodically (causal: fit from past reports only)
+        self.fit_pts: deque = deque(maxlen=300)     # (x, y, rsrp, ta_range_m, ta_sd_m, acc_m)
+        self.fit: EmitterFit | None = None
+        self.fit_added = 0
+        self.fit_seq = 0                             # increments on every successful refit (persistence change marker)
+        # overshadow baseline: expected SINR / RSRQ conditioned on RSRP (5 dB bins), learned from trusted reports
+        self.q_snr: dict[int, Welford] = {}
+        self.q_rsrq: dict[int, Welford] = {}
+        self.collapses: deque = deque(maxlen=64)    # (t, device) reports whose quality collapsed
 
     def dominant(self, c: Counter):
         if not c:
@@ -100,6 +116,56 @@ class CellProfile:
 
     def spread_m(self) -> float:
         return math.sqrt(max(self.r2.mean, 0.0))
+
+    FIT_MIN, FIT_EVERY = 30, 25
+
+    def add_fit_point(self, r: "Report"):
+        if not r.located or r.rsrp is None or self.origin is None:
+            return
+        x, y = self.xy(r.lat, r.lon)
+        tr = ta_range(r.technology, r.timing_advance, r.scs_khz)
+        self.fit_pts.append((x, y, r.rsrp, tr[0] if tr else math.nan, tr[1] if tr else math.nan, r.acc))
+        self.fit_added += 1
+        if len(self.fit_pts) >= self.FIT_MIN and (self.fit is None or self.fit_added >= self.FIT_EVERY):
+            a = list(zip(*self.fit_pts))
+            f = fit_emitter(a[0], a[1], a[2], rng=a[3], rng_sd=a[4], pos_sd=a[5])
+            if f is not None:
+                self.fit = f
+                self.fit_seq += 1
+            self.fit_added = 0
+
+    @property
+    def good_fit(self) -> EmitterFit | None:
+        """The current fit if it is well supported (EmitterFit.publishable), else None: a bad position estimate must not
+        be shown as a transmitter, nor distort residual-based detectors."""
+        return self.fit if self.fit is not None and self.fit.publishable else None
+
+    def emitter_latlon(self):
+        if self.good_fit is None or self.origin is None:
+            return None
+        return from_xy(self.fit.x, self.fit.y, *self.origin)
+
+    def rsrp_residual(self, r: "Report") -> tuple[float, float] | None:
+        """(residual_db, distance_m): measured RSRP minus the fitted path-loss curve at the report's distance from the
+        estimated transmitter. Positive = stronger than this cell should be there."""
+        f = self.good_fit
+        if f is None or not r.located or r.rsrp is None:
+            return None
+        x, y = self.xy(r.lat, r.lon)
+        return r.rsrp - f.expected_rsrp(x, y), math.hypot(x - f.x, y - f.y)
+
+    @staticmethod
+    def qbin(rsrp: float) -> int:
+        return int(math.floor(rsrp / 5.0))
+
+    def add_quality(self, r: "Report"):
+        if r.rsrp is None:
+            return
+        b = self.qbin(r.rsrp)
+        if r.snr is not None:
+            self.q_snr.setdefault(b, Welford()).add(r.snr)
+        if r.rsrq is not None:
+            self.q_rsrq.setdefault(b, Welford()).add(r.rsrq)
 
     def update(self, r: Report):
         self.n += 1
@@ -140,6 +206,7 @@ class DeviceState:
     last_pci: tuple | None = None                     # (cell, pci) of the previous report
     pci_flips: deque = field(default_factory=lambda: deque(maxlen=8))   # times the PCI of the SAME cell changed
     gsm_run: int = 0                                  # consecutive reports served by 2G (sustained-capture signal)
+    rat_hist: deque = field(default_factory=lambda: deque(maxlen=12))   # (t, technology) at every RAT change
 
 
 class AreaWindow:

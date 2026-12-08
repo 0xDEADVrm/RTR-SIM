@@ -1,0 +1,34 @@
+{
+  "name": "scanner_sdr_cell_scan",
+  "delimiter": ",",
+  "timestamp_column": "utc_time",
+  "timestamp_format": "iso",
+  "timestamp_timezone_utc": true,
+  "device_id_column": "receiver_id",
+  "observer_type": "external_scanner",
+  "location_source": "gps",
+  "_comment": [
+    "Neutral CSV layout for receive-only SDR cell scanners (tools that decode MIB/SIB1 broadcast information).",
+    "SDR tools print different formats: convert your tool's output to these columns (one row per detected cell).",
+    "RTR only reads the file. mcc/mnc/cell_id/tac come from decoded SIB1; rows without cell_id are rejected,",
+    "because measurement_v1 requires a cell identity."
+  ],
+  "columns": {
+    "technology": "rat",
+    "mcc": "mcc",
+    "mnc": "mnc",
+    "cell_id": "cell_id",
+    "pci": "pci",
+    "tac": "tac",
+    "earfcn": "earfcn",
+    "nrarfcn": "nrarfcn",
+    "rsrp_dbm": "rsrp_dbm",
+    "rsrq_db": "rsrq_db",
+    "rssnr_db": "sinr_db",
+    "latitude": "lat",
+    "longitude": "lon",
+    "accuracy_m": "pos_acc_m"
+  },
+  "constants": {},
+  "trust_note": "SDR cell-scanner capture (licensed receive-only use, decoded outside RTR); independent observer, not operator ground truth and not a rogue-cell label"
+}

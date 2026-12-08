@@ -19,6 +19,8 @@ def main(argv=None):
         x.add_argument("--legacy", action="store_true", help="legacy simulator defaults instead of the realistic options")
         x.add_argument("--target-fpr", type=float, default=0.01)
         x.add_argument("--out", type=Path, default=Path("docs/evidence"))
+        x.add_argument("--compare", type=Path, help="previous evaluation JSON (same setup) to print per-scenario changes")
+        x.add_argument("--name", default="rtr_ai_eval", help="output file stem")
     a = ap.parse_args(argv)
     from .evaluate import evaluate, markdown
     n = a.seeds
@@ -31,9 +33,14 @@ def main(argv=None):
                            realistic=not a.legacy, target_fpr=a.target_fpr)
     a.out.mkdir(parents=True, exist_ok=True)
     if a.cmd == "evaluate-sim":
-        (a.out / "rtr_ai_eval.json").write_text(json.dumps(res, indent=1, default=str))
-        (a.out / "rtr_ai_eval.md").write_text(markdown(res))
-        print(markdown(res))
+        md = markdown(res)
+        if a.compare:
+            from .evaluate import compare
+            prev = json.loads(a.compare.read_text())
+            md += f"\n## Change against {a.compare.name}\n\n" + compare(prev, json.loads(json.dumps(res, default=str)))
+        (a.out / f"{a.name}.json").write_text(json.dumps(res, indent=1, default=str))
+        (a.out / f"{a.name}.md").write_text(md)
+        print(md)
     else:
         p = a.out / "rtr_ai_fusion_sim_calibrated.json"
         fusion.save(p)

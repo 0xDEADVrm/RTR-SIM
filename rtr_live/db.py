@@ -23,8 +23,10 @@ OBS_COLUMNS = [
     "os_version", "app_version", "sensor_confidence", "trust_note", "device_class", "android_version", "api_level",
     "permission_status", "freshness_s", "missing_reasons", "rrc_state", "battery_pct", "thermal_status",
     "ref_known", "ref_confidence", "dist_to_ref_m", "ref_recent_only", "ref_source", "quarantined",
+    "psc", "uarfcn", "rscp_dbm", "ecno_db", "observer_type", "location_source",          # contracts 1.1.0 (migrated)
 ]
-NB_COLUMNS = ["technology", "pci", "earfcn", "nrarfcn", "arfcn", "rsrp_dbm", "rsrq_db", "rssi_dbm", "ss_rsrp_dbm", "ss_rsrq_db"]
+NB_COLUMNS = ["technology", "pci", "earfcn", "nrarfcn", "arfcn", "rsrp_dbm", "rsrq_db", "rssi_dbm", "ss_rsrp_dbm", "ss_rsrq_db",
+              "psc", "uarfcn", "rscp_dbm"]
 
 SCHEMA_SQL = f"""
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -75,9 +77,18 @@ class Store:
         self.lock = threading.Lock()
         with self.lock:
             self._w.executescript(SCHEMA_SQL)
+            self._migrate()
             self._w.execute("INSERT OR IGNORE INTO meta VALUES('schema_version', ?)", (SCHEMA_VERSION,))
             self._w.execute("INSERT OR IGNORE INTO meta VALUES('contracts_version', ?)", (CONTRACTS_VERSION,))
             self._w.commit()
+
+    def _migrate(self):
+        """Add columns introduced after a database was created (additive only; existing rows get NULL)."""
+        for table, cols in (("observations", OBS_COLUMNS), ("neighbours", NB_COLUMNS)):
+            have = {r[1] for r in self._w.execute(f"PRAGMA table_info({table})")}
+            for c in cols:
+                if c not in have:
+                    self._w.execute(f"ALTER TABLE {table} ADD COLUMN {c}")
 
     def _connect(self) -> sqlite3.Connection:
         c = sqlite3.connect(self.path, check_same_thread=False, timeout=30)

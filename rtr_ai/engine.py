@@ -7,6 +7,7 @@ is what lets the live service rebuild its state from the database after a restar
 from __future__ import annotations
 
 import math
+from collections import deque
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -33,6 +34,9 @@ class EngineConfig:
     incident_timeout_s: float = 1800.0
     max_cells: int = 200_000              # memory bound (least recently seen cells are evicted)
     max_devices: int = 100_000
+    fit_max_risk: float = 0.4             # only reports below this rule risk (and trusted) feed emitter fits / baselines
+    identity_window_s: float = 30.0       # multi-observer duplicate-identity window
+    duplicate_rule_c: bool = False        # residual-split rule: off, confounded by sector antenna lobes (see detectors)
 
 
 @dataclass
@@ -75,12 +79,19 @@ class Engine:
                                          self.cfg.incident_timeout_s)
         self.last_t = -math.inf
         self.t0 = None                    # time of the first report this engine ever processed
+        self.idwin: dict[tuple, deque] = {}   # cell identity -> recent observations from all observers (30 s)
 
     # ------------------------------------------------------------------------------------------------------------
-    def evidence(self, r: Report) -> tuple[dict, np.ndarray]:
+    def evidence(self, r: Report) -> tuple[dict, np.ndarray, float | None]:
         if self.t0 is None:
             self.t0 = r.t
         prof, dev = self.cells.get(r.cell), self.devs.get(r.device)
+        rd = prof.rsrp_residual(r) if prof is not None else None
+        resid = rd[0] if rd is not None else None
+        win = self.idwin.get(r.cell)
+        if win is not None:
+            while win and r.t - win[0]["t"] > self.cfg.identity_window_s:
+                win.popleft()
         area = self.areas.get(tile(r.lat, r.lon)) if r.located else None
         others = area.others(r.device) if area is not None else {}
         nov = D.novelty(r, prof, area, self.seen, self.cfg.warmup_reports, self.t0)
@@ -93,6 +104,8 @@ class Engine:
             "downgrade": D.downgrade(r, dev, others),
             "neighbours": D.neighbours(r, prof),
             "signal": D.signal(r, prof),
+            "duplicate_identity": D.duplicate_identity(r, win, resid, rule_c=self.cfg.duplicate_rule_c),
+            "overshadow": D.overshadow(r, prof, resid),
             "reporter": D.reporter(r, dev, prof, self.devs),
         }
         x = features(r, prof, dev)
@@ -104,7 +117,7 @@ class Engine:
                 s = D._clip((p - 0.97) / 0.03)
                 ev["anomaly"] = D.Evidence(s, True, f"radio pattern is rarer than {p:.1%} of this deployment's normal "
                                                     f"reports" if s > 0 else "")
-        return ev, x
+        return ev, x, resid
 
     def _phys_owner(self, r: Report):
         """The established cell that owns this report's (technology, PCI, channel) around the report position, if
@@ -130,7 +143,7 @@ class Engine:
         return best
 
     def process(self, r: Report, *, emit: bool = True) -> Assessment:
-        ev, x = self.evidence(r)
+        ev, x, resid = self.evidence(r)
         rule_risk = noisy_or(ev, [k for k in INFRA if k != "anomaly"])
         if self.fusion is not None:
             risk, how = self.fusion.predict(vector(ev)), "learned (simulator-calibrated)"
@@ -152,6 +165,19 @@ class Engine:
         if self.cfg.ml_enabled and rule_risk < self.cfg.ml_train_max_risk and integrity < 0.3:
             self.iforest.offer(x)
         self._update(r)
+        trusted = integrity < 0.3
+        win = self.idwin.get(r.cell)
+        if win is None:
+            win = self.idwin[r.cell] = deque(maxlen=400)
+        win.append({"t": r.t, "device": r.device, "observer": r.observer_type, "trusted": trusted,
+                    "lat": r.lat if r.located else None, "lon": r.lon if r.located else None,
+                    "pci": r.pci, "ch": r.earfcn, "tac": r.tac, "resid": resid})
+        prof = self.cells[r.cell]
+        if ev["overshadow"].flag:
+            prof.collapses.append((r.t, r.device))
+        elif trusted and rule_risk < self.cfg.fit_max_risk:
+            prof.add_fit_point(r)        # learned only from trusted, unremarkable reports: a rogue on the same identity
+            prof.add_quality(r)          # must not be absorbed into the legitimate cell's model
         return a
 
     # ------------------------------------------------------------------------------------------------------------
@@ -173,6 +199,8 @@ class Engine:
             dev = self.devs[r.device] = DeviceState()
         if dev.last_t is not None and r.t > dev.last_t:
             dev.intervals.append(r.t - dev.last_t)
+        if dev.last_tech != r.technology:
+            dev.rat_hist.append((r.t, r.technology))
         dev.gsm_run = dev.gsm_run + 1 if r.technology == "GSM" else 0
         dev.last_tech, dev.last_cell, dev.last_t = r.technology, r.cell, r.t
         if r.rsrp is not None:
@@ -189,12 +217,28 @@ class Engine:
                 area = self.areas[k] = AreaWindow(r.t)
             area.add(r.t, r.device, r.technology, r.cell, r.pci, r.earfcn)
 
+    def emitter(self, cell) -> dict | None:
+        """Estimated transmitter of one cell (a passive estimate, never a surveyed tower position), or None."""
+        p = self.cells.get(cell)
+        ll = p.emitter_latlon() if p is not None else None
+        if ll is None:
+            return None
+        f = p.good_fit
+        return {"technology": cell[0], "mcc": cell[1], "mnc": cell[2], "cell_id": cell[3],
+                "est_tx_lat": round(ll[0], 6), "est_tx_lon": round(ll[1], 6), "fit_rmse_m": round(f.fit_rmse_m, 1),
+                "pos_sigma_m": round(f.pos_sigma_m, 1), "sigma_db": round(f.sigma_db, 2),
+                "path_loss_exponent": round(f.n, 2), "n_points": f.n_points, "n_ta": f.n_ta, "fit_seq": p.fit_seq}
+
+    def emitters(self) -> list[dict]:
+        return [e for e in (self.emitter(c) for c in list(self.cells)) if e is not None]
+
     def status(self) -> dict:
         return {"reports_seen": self.seen, "cells_tracked": len(self.cells), "devices_tracked": len(self.devs),
                 "open_incidents": len(self.incidents.open), "warming_up": self.seen < self.cfg.warmup_reports,
                 "anomaly_model": {"ready": self.iforest.ready, "training_samples": len(self.iforest.X),
                                   "fits": self.iforest.fits, "warmup": self.cfg.ml_warmup},
                 "reference_cells": len(self.ref) if self.ref is not None else 0,
+                "emitters_located": sum(1 for c in self.cells.values() if c.good_fit is not None),
                 "fusion": "learned (simulator-calibrated)" if self.fusion is not None else "noisy-or"}
 
 
@@ -217,32 +261,44 @@ def _i(v):
 def level_of(tech, row) -> float | None:
     if tech == "GSM":
         return _f(row.get("rssi_dbm"))
+    if tech == "UMTS":
+        return _f(row.get("rscp_dbm"))
     if tech == "NR":
         return _f(row.get("ss_rsrp_dbm")) if _f(row.get("ss_rsrp_dbm")) is not None else _f(row.get("rsrp_dbm"))
     return _f(row.get("rsrp_dbm"))
 
 
+def _channel(row):
+    return next((v for v in (_i(row.get("earfcn")), _i(row.get("nrarfcn")), _i(row.get("uarfcn")), _i(row.get("arfcn")))
+                 if v is not None), None)
+
+
 def report_from_live(row: dict, nbs: list[dict] = ()) -> Report:
     """A row of RTR-LIVE `observations` (+ its `neighbours` rows) -> Report. Device time is used (the clock the
-    report describes); quarantined / clock_quality come from the ingest integrity checks."""
+    report describes); quarantined / clock_quality come from the ingest integrity checks. For UMTS the physical id is
+    the primary scrambling code (pci slot), the channel is the UARFCN and quality is Ec/No (rsrq slot)."""
     from datetime import datetime
     tech = row["technology"]
     ts = row["timestamp_utc"]
     t = datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp() if isinstance(ts, str) else float(ts)
-    ch = next((v for v in (_i(row.get("earfcn")), _i(row.get("nrarfcn")), _i(row.get("arfcn"))) if v is not None), None)
     tac = _i(row.get("tac")) if _i(row.get("tac")) is not None else _i(row.get("lac"))
     neighbours = []
     for n in nbs:
         nt = n.get("technology") or tech
-        nch = next((v for v in (_i(n.get("earfcn")), _i(n.get("nrarfcn")), _i(n.get("arfcn"))) if v is not None), None)
-        neighbours.append(Neighbour(nt, _i(n.get("pci")), nch, level_of(nt, n)))
+        npci = _i(n.get("psc")) if nt == "UMTS" else _i(n.get("pci"))
+        neighbours.append(Neighbour(nt, npci, _channel(n), level_of(nt, n)))
+    umts = tech == "UMTS"
     return Report(key=row.get("record_key"), t=t, device=str(row["device_id"]), source=row.get("source_type", ""),
                   technology=tech, mcc=str(row["mcc"]), mnc=str(row["mnc"]), cell_id=int(row["cell_id"]),
-                  pci=_i(row.get("pci")), earfcn=ch, tac=tac, rsrp=level_of(tech, row), rsrq=_f(row.get("rsrq_db")),
+                  pci=_i(row.get("psc")) if umts else _i(row.get("pci")), earfcn=_channel(row), tac=tac,
+                  rsrp=level_of(tech, row), rsrq=_f(row.get("ecno_db")) if umts else _f(row.get("rsrq_db")),
                   snr=_f(row.get("rssnr_db")) if _f(row.get("rssnr_db")) is not None else _f(row.get("ss_sinr_db")),
                   lat=_f(row.get("latitude")), lon=_f(row.get("longitude")), acc=_f(row.get("accuracy_m")),
                   dt_prev_ms=_f(row.get("dt_prev_ms")), quarantined=bool(row.get("quarantined") or 0),
-                  clock_quality=row.get("clock_quality") or "unknown", neighbours=neighbours)
+                  clock_quality=row.get("clock_quality") or "unknown", neighbours=neighbours,
+                  observer_type=row.get("observer_type") or ("simulator" if row.get("source_type") == "simulator" else None),
+                  loc_source=row.get("location_source"), timing_advance=_i(row.get("timing_advance")),
+                  scs_khz=_i(row.get("scs_khz")))
 
 
 def reports_from_sim(obs, nbs) -> list[Report]:

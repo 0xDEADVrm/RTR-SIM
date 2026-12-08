@@ -9,6 +9,7 @@
   python -m rtr_live inspect-termux FILE       check a raw Termux capture against the adapter
   python -m rtr_live export --out DIR          separated feature / evaluation parquet export
   python -m rtr_live eval-real --out DIR       alert precision (analyst verdicts) + recall/latency (known incidents)
+  python -m rtr_live export-kml --out F.kml    estimated transmitters, observed cells, alerts, mobile-rogue tracks
   python -m rtr_live replay-sim RUN_DIR        stream an RTR-SIM run into the live service (labels never sent)
   python -m rtr_live loadtest                  N concurrent signed device streams; reports latency percentiles
   python -m rtr_live status                    counts and recent integrity events
@@ -134,6 +135,20 @@ def cmd_export(a):
     print(json.dumps(m["tables"], indent=2))
 
 
+def cmd_export_kml(a):
+    from .kml import build_kml
+    st = _store(a)
+    c = st.reader()
+    try:
+        doc, counts = build_kml(c, source_types=tuple(a.source_types.split(",")), alert_status=a.alerts)
+    finally:
+        c.close()
+    out = Path(a.out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(doc, encoding="utf-8")
+    print(json.dumps({"kml": str(out), **counts}, indent=2))
+
+
 def cmd_eval_real(a):
     from .ai import AI_SCHEMA
     from .real_eval import evaluate_real, load_known_incidents, markdown
@@ -248,6 +263,10 @@ def main(argv=None):
     x = sub.add_parser("add-mapping"); x.set_defaults(fn=cmd_add_mapping); x.add_argument("file")
     x = sub.add_parser("inspect-termux"); x.set_defaults(fn=cmd_inspect_termux); x.add_argument("file"); x.add_argument("--quiet", action="store_true")
     x = sub.add_parser("export"); x.set_defaults(fn=cmd_export); x.add_argument("--out", required=True); x.add_argument("--include-quarantined", action="store_true")
+    x = sub.add_parser("export-kml"); x.set_defaults(fn=cmd_export_kml)
+    x.add_argument("--out", required=True, help="output .kml file")
+    x.add_argument("--source-types", default="android_ue,operator_file", help="comma list (simulator replays excluded by default)")
+    x.add_argument("--alerts", choices=["all", "open", "closed"], default="all")
     x = sub.add_parser("eval-real"); x.set_defaults(fn=cmd_eval_real)
     x.add_argument("--out", default="data/live_eval", help="writes real_eval.json / real_eval.md (never mixed with simulator results)")
     x.add_argument("--known-incidents", help="CSV of independently known incidents: incident_id,technology,mcc,mnc,cell_id,start_utc,end_utc,source")
